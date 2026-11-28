@@ -23,6 +23,10 @@ class SketchManager:
         self.layer = SceneLayer(canvas, z=3)
         self.sketchNames = sketchNames if sketchNames else []
         self.index = 0
+        # Advisory annotations drawn alongside the sketches, by sketch name.
+        # They are presentation, not part of the geometry, so they live here
+        # rather than on the core Sketch.
+        self.stickers = {}
 
         self.sketchCache = {}
         for mode, cls in self.sketchTypes.items():
@@ -77,9 +81,23 @@ class SketchManager:
     def last(self):
         return self.sketches[-1]
 
+    def setStickers(self, stickers):
+        """Replace the advisory annotations by sketch name and redraw.
+
+        The advisory import publishes exactly the locations it shows now, so
+        an absent or empty entry removes the outline with it. The outline is
+        the untrimmed advisory area: it is drawn even when the sketch clips
+        to nothing against the FIR, which is the whole point of keeping it.
+        """
+        self.stickers = {
+            name: geometries for name, geometries in stickers.items() if geometries
+        }
+        self.update()
+
     def clear(self):
         for s in self.sketches:
             s.empty()
+        self.stickers = {}
         self.index = 0
 
     def setMode(self, mode):
@@ -93,7 +111,7 @@ class SketchManager:
         for sketch in self.sketches:
             collections = sketch.geometry()
             sketchGeometries += collections['geometries']
-            stickerGeometries += sketch.stickers
+            stickerGeometries += self.stickers.get(sketch.name, [])
 
         graphic = SketchGraphic()
         graphic.updateGeometry(geojson.geometryCollection(sketchGeometries), self.canvas)

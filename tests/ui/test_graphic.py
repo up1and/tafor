@@ -817,6 +817,33 @@ class TestSketchPanelHelpers:
 
         assert collection['features'][0]['properties']['type'] == 'sketch'
 
+    def test_advisory_outline_is_drawn_when_the_area_is_outside_the_fir(self, window):
+        outside = geojson.polygon([(150, 30), (151, 30), (151, 31), (150, 31), (150, 30)])
+        collection = geojson.featureCollection([
+            geojson.feature(outside, type='sketch', location='initial'),
+        ])
+
+        window.setAdvisoryGraphic(collection)
+
+        manager = window.canvas.sketchManager
+        assert manager.first().done is False
+        assert len(manager.layer.items[1].geometries) == 1
+
+    def test_the_final_advisory_area_does_not_wait_for_the_initial_one(self, window):
+        outside = geojson.polygon([(150, 30), (151, 30), (151, 31), (150, 31), (150, 30)])
+        inside = geojson.polygon([(110.5, 17), (112.5, 17), (112.5, 19), (110.5, 19)])
+        collection = geojson.featureCollection([
+            geojson.feature(outside, type='sketch', location='initial'),
+            geojson.feature(inside, type='sketch', location='final'),
+        ])
+
+        window.setAdvisoryGraphic(collection)
+
+        manager = window.canvas.sketchManager
+        assert manager.first().done is False
+        assert manager.last().done is True
+        assert len(manager.layer.items[1].geometries) == 2
+
     def test_sketch_manager_reuses_scene_layer(self, canvas):
         canvas.sketchManager.first().restore(coordinates=TRIANGLE)
         first_group = canvas.sketchManager.layer.group
@@ -909,6 +936,40 @@ class TestSketchPanelLayerWrites:
 
         panel.layerSelectionChanged.emit(['SatB', 'CloudsA'])
         assert context.layer.selected == ['SatB']
+
+
+class TestStickerOwnership:
+    """Advisory stickers are canvas annotations; the manager owns them."""
+
+    STICKER = geojson.point((110.0, 16.0))
+
+    def test_stickers_are_held_by_the_manager_not_the_sketch(self, canvas):
+        canvas.sketchManager.setStickers({'initial': [self.STICKER]})
+        assert canvas.sketchManager.stickers == {'initial': [self.STICKER]}
+        assert not hasattr(canvas.sketchManager.first(), 'stickers')
+
+    def test_an_unpublished_location_loses_its_stickers(self, canvas):
+        canvas.sketchManager.setStickers({'initial': [self.STICKER]})
+        canvas.sketchManager.setStickers({'initial': []})
+        assert canvas.sketchManager.stickers == {}
+
+    def test_an_emptied_sketch_keeps_its_stickers(self, canvas):
+        # The outline is the untrimmed advisory area: clipping the sketch to
+        # nothing against the FIR must not take it away.
+        canvas.sketchManager.first().restore(coordinates=TRIANGLE)
+        canvas.sketchManager.setStickers({'initial': [self.STICKER]})
+        canvas.sketchManager.first().clear()
+        assert canvas.sketchManager.stickers == {'initial': [self.STICKER]}
+
+    def test_switching_mode_clears_the_stickers_with_the_sketches(self, canvas):
+        canvas.sketchManager.setStickers({'initial': [self.STICKER]})
+        canvas.setMode('line')
+        assert canvas.sketchManager.stickers == {}
+
+    def test_setting_stickers_redraws_the_outline_without_a_sketch(self, canvas):
+        canvas.sketchManager.setStickers({'initial': [self.STICKER]})
+        sticker = canvas.sketchManager.layer.items[1]
+        assert len(sticker.geometries) == 1
 
 
 LAYERS = [

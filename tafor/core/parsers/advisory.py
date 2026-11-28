@@ -121,7 +121,9 @@ class AdvisoryParser:
             time = obstime + datetime.timedelta(hours=hour)
             return time
         else:
-            return self.time
+            # The observed block is stamped by OBS VA DTG; the advisory DTG
+            # is the later issue time.
+            return obstime or self.time
 
     def formattedPosition(self, key):
         """The location as a (latitude, longitude) pair of DMS strings.
@@ -132,7 +134,7 @@ class AdvisoryParser:
         if not geojson.hasGeometry(feature):
             return
 
-        coordinates = feature['geometry']['coordinates']
+        coordinates = geojson.position(feature['geometry'])
         if not coordinates:
             return
 

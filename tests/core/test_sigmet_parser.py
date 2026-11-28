@@ -294,7 +294,8 @@ def test_ash_advisory(read_fixture):
     assert location['geometry']['type'] == 'Polygon'
     assert len(location['geometry']['coordinates']) == 8
     assert location['properties']['flightLevel'] == 'SFC/FL480'
-    assert location['properties']['time'] == datetime.datetime(2021, 8, 14, 21, 0)
+    # OBS VA DTG stamps the observed cloud, not the advisory issue time
+    assert location['properties']['time'] == datetime.datetime(2021, 8, 14, 20, 20)
 
     forecast = parser.location('FCST VA CLD +12 HR')
     assert len(forecast['geometry']['coordinates']) == 9
