@@ -1,8 +1,9 @@
 import datetime
 
-from tafor.core.taf import TafDraft
-from tafor.core.taf.spec import SpecFC, SpecFT24
-from tafor.core.taf.states import GroupState, PrimaryState
+from tafor.core.models import Trend
+from tafor.core.parsers.metar import MetarParser
+from tafor.core.taf import TafDraft, TrendDraft
+from tafor.core.taf.spec import SpecFC, SpecFT24, SpecFT30
 
 
 FROZEN = datetime.datetime(2026, 6, 10, 8, 0)
@@ -13,12 +14,8 @@ def draft(spec=SpecFC):
 
 
 def ready(spec=SpecFC):
-    """A draft with a primary report and one registered group: the shape the
-    editor builds, without the editor."""
-    d = draft(spec)
-    d.attach(PrimaryState(unit='KT', icao='ZUUU'))
-    d.register(('BECMG', 1), GroupState('KT', indicator='BECMG'))
-    return d
+    """A draft with a complete primary and group state tree built without widgets."""
+    return TafDraft(spec, unit='KT', icao='ZUUU', now=lambda: FROZEN)
 
 
 class TestPeriodNavigation:
@@ -143,14 +140,45 @@ class TestGroupSelection:
         assert d.selectedStates() == []
 
 
+class TestStateTreeOwnership:
+
+    def test_draft_builds_primary_temperatures_and_all_groups_without_qt(self):
+        d = TafDraft(
+            SpecFC,
+            unit='KT',
+            icao='ZUUU',
+            weathers=['BR', 'NSW'],
+            intensityWeathers=['RA'],
+            now=lambda: FROZEN,
+        )
+
+        assert d.primary.icao == 'ZUUU'
+        assert d.primary.unit == 'KT'
+        assert [t.mode for t in d.primary.temperatures] == ['max', 'min']
+        assert sorted(d.groups) == [
+            ('BECMG', 1), ('BECMG', 2), ('BECMG', 3),
+            ('FM', 1),
+            ('TEMPO', 1), ('TEMPO', 2), ('TEMPO', 3),
+        ]
+        assert d.primary.isFieldAcceptable('weather', 'NSW') is False
+        assert d.groups[('BECMG', 1)].isFieldAcceptable('weather', 'NSW') is True
+
+    def test_30_hour_spec_builds_three_temperature_groups(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+
+        assert [t.mode for t in d.primary.temperatures] == ['max', 'min', 'max']
+
+    def test_families_combines_order_and_group_counts(self):
+        assert TafDraft.families == {'FM': 1, 'BECMG': 3, 'TEMPO': 3}
+        assert not hasattr(TafDraft, 'groupCounts')
+
+
 class TestSelectedStates:
     """The draft answers "what is in this report" with states, not keys: the
     groups read each other's windows to make sense of their own periods."""
 
     def test_active_states_follow_the_selection_order(self):
         d = ready()
-        d.register(('BECMG', 2), GroupState('KT', indicator='BECMG'))
-        d.register(('TEMPO', 1), GroupState('KT', indicator='TEMPO'))
         for group in (('TEMPO', 1), ('BECMG', 1), ('BECMG', 2)):
             d.toggle(*group)
 
@@ -158,7 +186,6 @@ class TestSelectedStates:
 
     def test_a_family_narrows_the_lookup(self):
         d = ready()
-        d.register(('TEMPO', 1), GroupState('KT', indicator='TEMPO'))
         for group in (('BECMG', 1), ('TEMPO', 1)):
             d.toggle(*group)
 
@@ -181,6 +208,10 @@ class TestCompose:
         p.wind = '24008'
         p.visibility = '9999'
         p.clouds = ['SCT020']
+        p.temperatures[0].value = '12'
+        p.temperatures[0].time = '1012'
+        p.temperatures[1].value = 'M03'
+        p.temperatures[1].time = '1015'
         return d
 
     def test_the_draft_composes_its_own_heading_and_body(self):
@@ -188,8 +219,14 @@ class TestCompose:
 
         assert message.type == 'FC'
         assert message.heading == 'FC ZUUU 100800'
-        assert message.text == 'TAF ZUUU 100800Z 1009/1018 24008KT 9999 SCT020='
+        assert message.text == 'TAF ZUUU 100800Z 1009/1018 24008KT 9999 SCT020 TX12/1012Z TNM03/1015Z='
         assert message.text.endswith('=')
+
+    def test_missing_temperatures_make_the_draft_unacceptable(self):
+        d = self.filled()
+        d.primary.temperatures[1].value = ''
+
+        assert d.isAcceptable() is False
 
     def test_an_unselected_group_stays_out_of_the_body(self):
         d = self.filled()
@@ -217,4 +254,45 @@ class TestCompose:
         d.toggle('BECMG', 1)
 
         # the group has no period and no weather yet
+        assert d.isAcceptable() is False
+
+
+class TestTrendDraft:
+
+    def test_builds_trend_state_and_schema_without_qt(self):
+        d = TrendDraft(unit='KT', weathers=['BR', 'NSW'], intensityWeathers=['RA'])
+
+        assert d.state.unit == 'KT'
+        assert d.isAcceptable() is False
+        assert d.state.isFieldAcceptable('weather', 'NSW') is True
+        assert d.state.isFieldAcceptable('weatherWithIntensity', '-RA') is True
+        assert d.state.isFieldAcceptable('weather', 'XX') is False
+
+    def test_load_replaces_state_from_metar_tokens(self):
+        d = TrendDraft(unit='MPS', weathers=['BR', 'NSW'], intensityWeathers=['RA'])
+        parser = MetarParser('METAR ZJHK 210900Z 14004MPS 4500 TEMPO 24008G15MPS -RA BKN030CB=')
+
+        loaded = d.load(parser.trends[0].tokens)
+
+        assert loaded is d.state
+        assert d.state.indicator == 'TEMPO'
+        assert d.state.wind == '24008'
+        assert d.state.gust == '15'
+        assert d.state.weatherWithIntensity == '-RA'
+        assert d.state.cb == 'BKN030'
+        assert d.isAcceptable() is True
+
+        message = d.compose()
+        assert isinstance(message, Trend)
+        assert message.text == 'TEMPO 24008G15MPS -RA BKN030CB='
+
+    def test_clear_empties_trend_state(self):
+        d = TrendDraft()
+        d.state.isNosig = True
+        assert d.isAcceptable() is True
+        assert d.compose().text == 'NOSIG='
+
+        d.clear()
+
+        assert d.state.isNosig is False
         assert d.isAcceptable() is False

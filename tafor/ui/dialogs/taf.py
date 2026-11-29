@@ -175,19 +175,30 @@ class TafEditor(BaseEditor):
         layout.setSizeConstraint(QLayout.SetFixedSize)
         layout.setSpacing(18)
 
-        self.draft = TafDraft(self.context.taf.spec, bulletinNumber=self.conf.bulletinNumber)
+        self.draft = TafDraft(
+            self.context.taf.spec,
+            unit=self.conf.units.tafSpeed,
+            icao=self.conf.airport,
+            bulletinNumber=self.conf.bulletinNumber,
+            weathers=self.conf.weatherList,
+            intensityWeathers=self.conf.weatherWithIntensityList,
+        )
 
-        self.primary = TafPrimarySegment(conf=self.conf, context=self.context)
+        self.primary = TafPrimarySegment(
+            state=self.draft.primary,
+            conf=self.conf,
+            context=self.context,
+        )
         # Every group reads the primary report's window and period straight from
-        # its state, live: the primary has to exist before they are built.
-        kwargs = dict(conf=self.conf, context=self.context, primary=self.primary.state)
-        self.fm = TafFmSegment('FM', **kwargs)
-        self.becmg1 = TafBecmgSegment('BECMG', **kwargs)
-        self.becmg2 = TafBecmgSegment('BECMG', **kwargs)
-        self.becmg3 = TafBecmgSegment('BECMG', **kwargs)
-        self.tempo1 = TafTempoSegment('TEMPO', **kwargs)
-        self.tempo2 = TafTempoSegment('TEMPO', **kwargs)
-        self.tempo3 = TafTempoSegment('TEMPO', **kwargs)
+        # the draft's primary state.
+        kwargs = dict(conf=self.conf, context=self.context, primary=self.draft.primary)
+        self.fm = TafFmSegment('FM', state=self.draft.groups[('FM', 1)], **kwargs)
+        self.becmg1 = TafBecmgSegment('BECMG', state=self.draft.groups[('BECMG', 1)], **kwargs)
+        self.becmg2 = TafBecmgSegment('BECMG', state=self.draft.groups[('BECMG', 2)], **kwargs)
+        self.becmg3 = TafBecmgSegment('BECMG', state=self.draft.groups[('BECMG', 3)], **kwargs)
+        self.tempo1 = TafTempoSegment('TEMPO', state=self.draft.groups[('TEMPO', 1)], **kwargs)
+        self.tempo2 = TafTempoSegment('TEMPO', state=self.draft.groups[('TEMPO', 2)], **kwargs)
+        self.tempo3 = TafTempoSegment('TEMPO', state=self.draft.groups[('TEMPO', 3)], **kwargs)
         
         self.becmgs = [self.fm, self.becmg1, self.becmg2, self.becmg3]
         self.tempos = [self.tempo1, self.tempo2, self.tempo3]
@@ -205,10 +216,6 @@ class TafEditor(BaseEditor):
         # The same groups, addressed by key instead of by position. A lookup,
         # not an ordering: the order a report is written in is the draft's.
         self.segmentsByKey = {segment.key: segment for segment in self.groups}
-
-        self.draft.attach(self.primary.state)
-        for segment in self.groups:
-            self.draft.register(segment.key, segment.state)
         
         layout.addWidget(self.primary)
         for segment in self.groups:

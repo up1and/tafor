@@ -141,15 +141,6 @@ class PrimaryState(SegmentState):
     sequence: str = ''
     temperatures: list = field(default_factory=list)  # List of TemperatureState, in reporting order
 
-    def addTemperature(self, state):
-        """Register a temperature group's state.
-
-        A group registers itself as it is built, so the message composes from
-        this list without the primary report knowing how many groups there are
-        or what they look like.
-        """
-        self.temperatures.append(state)
-
     def snapshot(self):
         return replace(self, temperatures=[t.snapshot() for t in self.temperatures])
 

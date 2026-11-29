@@ -10,10 +10,8 @@ from PyQt5.QtWidgets import QComboBox, QWidget, QLabel, QLineEdit, QToolButton
 from tafor.core.parsers.base import Pattern
 from tafor.core.parsers.advisory import AshAdvisoryParser, TyphoonAdvisoryParser
 from tafor.core.sigmet import (
-    SigmetAshState, SigmetCancelState, SigmetCustomState, SigmetFieldSchema,
-    SigmetGeneralState, SigmetTyphoonState, SigmetFormValidator, ashRules,
-    cancelRules, customRules, filterCustomText, flightLevelFormats,
-    generalRules, typhoonRules,
+    SigmetFormValidator, ashRules, cancelRules, customRules, filterCustomText,
+    flightLevelFormats, generalRules, typhoonRules,
 )
 from tafor.core.sigmet.compose import (
     adjustCancelBeginning,
@@ -60,13 +58,12 @@ class BaseSigmet(QWidget):
     members = ()
 
     defaults = {}
-    schema = SigmetFieldSchema()
 
-    def __init__(self, conf=None):
+    def __init__(self, state, conf=None):
         super().__init__()
         self.patterns = Pattern()
         self.conf = conf
-        self.state = None
+        self.state = state
 
     def initialize(self):
         self.switchButton = QToolButton(self)
@@ -800,14 +797,9 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
         'intensityChange': 'NC',
     }
 
-    def __init__(self, header, conf=None):
-        super().__init__(conf=conf)
+    def __init__(self, state, conf=None):
+        super().__init__(state, conf=conf)
         self.setupUi(self)
-        self.state = SigmetGeneralState(
-            unit=self.conf.units.sigmetSpeed,
-            header=header,
-            schema=self.schema,
-        )
         self.initialize()
         setComboOptions(self.description, self.descriptions)
         setComboOptions(self.comeFrom, ['FCST', 'OBS'])
@@ -873,15 +865,9 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
         'mode': 'polygon',
     }
 
-    def __init__(self, header, conf=None):
-        super().__init__(conf=conf)
+    def __init__(self, state, conf=None):
+        super().__init__(state, conf=conf)
         self.setupUi(self)
-        self.state = SigmetTyphoonState(
-            unit=self.conf.units.sigmetSpeed,
-            length=self.conf.units.length,
-            header=header,
-            schema=self.schema,
-        )
         self.initialize()
         setComboOptions(self.phenomenon, ['TC'])
         setComboOptions(self.comeFrom, ['OBS', 'FCST'])
@@ -1038,7 +1024,6 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
 class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
 
     members = (ObservationPart, ForecastPart, FlightLevelPart, MovementPart, AshAdvisoryImport)
-    schema = SigmetFieldSchema(speedRange=(1, 200))
 
     locationChanged = pyqtSignal(dict)
 
@@ -1051,14 +1036,9 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
         'intensityChange': 'NC',
     }
 
-    def __init__(self, header, conf=None):
-        super().__init__(conf=conf)
+    def __init__(self, state, conf=None):
+        super().__init__(state, conf=conf)
         self.setupUi(self)
-        self.state = SigmetAshState(
-            unit=self.conf.units.sigmetSpeed,
-            header=header,
-            schema=self.schema,
-        )
         self.initialize()
         setComboOptions(self.phenomenon, ['ERUPTION', 'CLD'])
         setComboOptions(self.comeFrom, ['FCST', 'OBS'])
@@ -1142,7 +1122,6 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
 class AirmetGeneral(SigmetGeneral):
 
     members = (ObservationPart, ForecastPart, AirmetFlightLevelPart, MovementPart)
-    schema = SigmetFieldSchema(baseRange=(1, 100), topRange=(1, 150))
 
     # AIRMET coverage codes and the phenomena each one admits. A different
     # vocabulary from the SIGMET intensities above, not a subset of them.
@@ -1168,11 +1147,10 @@ class AirmetGeneral(SigmetGeneral):
 
 class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
 
-    def __init__(self, header, conf=None):
-        super().__init__(conf=conf)
+    def __init__(self, state, conf=None):
+        super().__init__(state, conf=conf)
         self.setupUi(self)
         self.cancelSequenceLine = self.cancelSequence.lineEdit()
-        self.state = SigmetCancelState(header=header, schema=self.schema)
         self.initialize()
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
@@ -1309,10 +1287,9 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
 
 class SigmetCustom(BaseSigmet, Ui_sigmet_custom.Ui_Editor):
 
-    def __init__(self, header, conf=None):
-        super().__init__(conf=conf)
+    def __init__(self, state, conf=None):
+        super().__init__(state, conf=conf)
         self.setupUi(self)
-        self.state = SigmetCustomState(header=header, schema=self.schema)
         self.setupApiSign()
         self.initialize()
         self.upperTextEdit()

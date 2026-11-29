@@ -6,8 +6,7 @@ from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageB
 
 from tafor.core.parsers.base import Pattern
 from tafor.core.taf import (
-    GroupState, PrimaryState, SegmentFieldSchema, SegmentState, TemperatureFieldSchema,
-    TemperatureState, TrendState, TafFormValidator, TrendFormValidator, formatTrendPeriod,
+    TafFormValidator, TrendFormValidator, formatTrendPeriod,
     groupPeriodRules, normalizeTemperatureTime, segmentRules, trendRules,
 )
 from tafor.core.utils.time import parseDayHour, parsePeriod, parseTime, utcnow
@@ -67,32 +66,15 @@ class BaseSegment(QWidget):
     notified = pyqtSignal(str)
     rules = staticmethod(segmentRules)
 
-    def __init__(self, name=None, conf=None, context=None):
+    def __init__(self, name=None, state=None, conf=None, context=None):
         super().__init__()
+        if state is None:
+            raise ValueError('state is required')
         self.patterns = Pattern()
         self.conf = conf
         self.context = context
         self.indicator = name
-        # Initialize specific state based on the type of widget
-        unit = self.conf.units.tafSpeed
-        self.schema = SegmentFieldSchema(
-            weathers=self.conf.weatherList,
-            intensityWeathers=self.conf.weatherWithIntensityList,
-            indicator=self.indicator,
-        )
-        if self.indicator == 'PRIMARY':
-            self.state = PrimaryState(
-                icao=self.conf.airport,
-                unit=unit,
-                spec=self.context.taf.spec,
-                schema=self.schema,
-            )
-        elif self.indicator in ['TEMPO', 'BECMG', 'FM']:
-            self.state = GroupState(indicator=self.indicator, unit=unit, schema=self.schema)
-        elif self.indicator == 'TREND':
-            self.state = TrendState(unit=unit, schema=self.schema)
-        else:
-            self.state = SegmentState(unit=unit, schema=self.schema)
+        self.state = state
 
         self.pipeline = FormPipeline(
             self.state,
@@ -324,23 +306,20 @@ class TemperatureGroup(QWidget):
     """One temperature group: a value, the time it happened at, and the rules
     that tie them to the rest of the report.
 
-    `primary` is the primary report's *state*, not its widget -- this class knows
-    neither the primary segment nor the editor. It registers its own state as it
-    is built, which is how the message finds it, and it reports a rejected value
-    through `notified` rather than reaching for the editor itself.
+    `state` and `primary` are injected from the document draft -- this class
+    knows neither the primary segment nor the editor, and it reports a rejected
+    value through `notified` rather than reaching for the editor itself.
     """
 
     contentChanged = pyqtSignal()
     notified = pyqtSignal(str)
 
-    def __init__(self, mode='max', canSwitch=False, primary=None, parent=None):
+    def __init__(self, state, canSwitch=False, primary=None, parent=None):
         super().__init__(parent)
-        self.state = TemperatureState(mode, schema=TemperatureFieldSchema())
+        self.state = state
         self.canSwitch = canSwitch
         self.patterns = Pattern()
         self.primary = primary
-
-        primary.addTemperature(self.state)
 
         self.pipeline = FormPipeline(
             self.state,
@@ -505,8 +484,8 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
     modifierChanged = pyqtSignal(object)
     periodShiftRequested = pyqtSignal(str)
 
-    def __init__(self, name='PRIMARY', conf=None, context=None):
-        super().__init__(name, conf, context)
+    def __init__(self, name='PRIMARY', state=None, conf=None, context=None):
+        super().__init__(name, state=state, conf=conf, context=context)
         self.setupUi(self)
 
         self.setupValidator()
@@ -518,16 +497,16 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
             self.tempo1Checkbox, self.tempo2Checkbox, self.tempo3Checkbox,
         ]
 
-        # The groups register their own states with self.state as they are
-        # built; this list is only for layout, tab order and clearing.
-        self.tmax = TemperatureGroup(mode='max', primary=self.state, parent=self)
-        self.tmin = TemperatureGroup(mode='min', primary=self.state, parent=self)
+        # Temperature states live on self.state.temperatures (created by TafDraft);
+        # this list is only for layout, tab order and populating/clearing.
+        self.tmax = TemperatureGroup(self.state.temperatures[0], primary=self.state, parent=self)
+        self.tmin = TemperatureGroup(self.state.temperatures[1], primary=self.state, parent=self)
         self.temperatureLayout.addWidget(self.tmax)
         self.temperatureLayout.addWidget(self.tmin)
         self.temperatures = [self.tmax, self.tmin]
 
-        if self.context.taf.spec.duration == datetime.timedelta(hours=30):
-            self.temp = TemperatureGroup(canSwitch=True, primary=self.state, parent=self)
+        if len(self.state.temperatures) > 2:
+            self.temp = TemperatureGroup(self.state.temperatures[2], canSwitch=True, primary=self.state, parent=self)
             self.temperatureLayout.addWidget(self.temp)
             self.temperatures.append(self.temp)
             self.becmg3Checkbox.setStyleSheet('QCheckBox {margin-top: 4px;}')
@@ -707,8 +686,8 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
 
     periodFinished = pyqtSignal()
 
-    def __init__(self, name='TEMPO', conf=None, context=None, primary=None):
-        super().__init__(name, conf, context)
+    def __init__(self, name='TEMPO', state=None, conf=None, context=None, primary=None):
+        super().__init__(name, state=state, conf=conf, context=context)
         self.primary = primary
         self.setupUi(self)
         self.name.setText(name)
@@ -789,8 +768,8 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
 
 class TafFmSegment(TafGroupSegment):
 
-    def __init__(self, name='FM', conf=None, context=None, primary=None):
-        super().__init__(name, conf, context, primary)
+    def __init__(self, name='FM', state=None, conf=None, context=None, primary=None):
+        super().__init__(name, state=state, conf=conf, context=context, primary=primary)
 
     def rules(self, state, previous, changed, source):
         segmentRules(state, previous, changed, source)
@@ -815,14 +794,14 @@ class TafFmSegment(TafGroupSegment):
 
 class TafBecmgSegment(TafGroupSegment):
 
-    def __init__(self, name='BECMG', conf=None, context=None, primary=None):
-        super().__init__(name, conf, context, primary)
+    def __init__(self, name='BECMG', state=None, conf=None, context=None, primary=None):
+        super().__init__(name, state=state, conf=conf, context=context, primary=primary)
 
 
 class TafTempoSegment(TafGroupSegment):
 
-    def __init__(self, name='TEMPO', conf=None, context=None, primary=None):
-        super().__init__(name, conf, context, primary)
+    def __init__(self, name='TEMPO', state=None, conf=None, context=None, primary=None):
+        super().__init__(name, state=state, conf=conf, context=context, primary=primary)
         self.cavok.hide()
         self.nsc.hide()
 
@@ -831,8 +810,8 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
 
     rules = staticmethod(trendRules)
 
-    def __init__(self, name='TREND', conf=None, context=None):
-        super().__init__(name, conf, context)
+    def __init__(self, name='TREND', state=None, conf=None, context=None):
+        super().__init__(name, state=state, conf=conf, context=context)
         self.setupUi(self)
         setupFont(self)
         font = fixedFont()
@@ -924,14 +903,9 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
 
         coloredText(self.period)
 
-    def load(self, tokens):
-        """Seed the form from a parsed trend group: state first, then render."""
-        self.state = TrendState.fromTokens(
-            tokens,
-            self.conf.units.tafSpeed,
-            self.conf.weatherWithIntensityList,
-            schema=self.schema,
-        )
+    def load(self, state):
+        """Bind a loaded trend state and render it."""
+        self.state = state
         self.pipeline.sync(self.state, source='load', derive=False, changed=True)
 
     def check(self, scope):

@@ -1,4 +1,4 @@
-from tafor.core.taf.draft import TafDraft
+from tafor.core.taf.draft import TafDraft, TrendDraft
 from tafor.core.taf.rules import (
     formatTrendPeriod,
     groupPeriodRules,

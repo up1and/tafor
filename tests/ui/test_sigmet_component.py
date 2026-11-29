@@ -12,14 +12,7 @@ from PyQt5.QtWidgets import QComboBox, QStackedWidget
 
 from tafor.core.models import Sigmet
 from tafor.core.repositories import MessageRepository, SigmetRepository
-from tafor.core.sigmet import SigmetHeaderState
 from tafor.core.sigmet.compose import validDuration
-from tafor.core.sigmet.states import (
-    SigmetCancelState,
-    SigmetCustomState,
-    SigmetGeneralState,
-    SigmetTyphoonState,
-)
 from tafor.ui.dialogs import SigmetEditor, SigmetPresenter, SigmetSender
 
 
@@ -64,11 +57,8 @@ class StubView(QObject):
     submitted = pyqtSignal()
     finished = pyqtSignal(object)
 
-    def __init__(self, unit='KMH'):
+    def __init__(self):
         super().__init__()
-        self.unit = unit
-        self.graphic = StubGraphic()
-        self.setHeader(SigmetHeaderState())
         self.shownForm = None
         self.seeded = None
         self.customText = None
@@ -76,51 +66,7 @@ class StubView(QObject):
         self.validated = False
         self.cleared = False
         self.enabled = None
-
-    def setHeader(self, header):
-        self.header = header
-        self.states = {
-            'general': self._make_general_state(self.unit),
-            'typhoon': SigmetTyphoonState(self.unit, self.header, length='KM'),
-            'ash': SigmetGeneralState(self.unit, self.header),
-            'airmet': self._make_general_state(self.unit),
-            'cancel': self._make_cancel_state(),
-            'custom': self._make_custom_state(),
-        }
-
-    def _make_general_state(self, unit):
-        state = SigmetGeneralState(unit, self.header)
-        state.description = 'OBSC'
-        state.phenomenon = 'TS'
-        state.comeFrom = 'OBS'
-        state.observedTime = '100800'
-        state.flightLevelTop = '120'
-        state.direction = 'NE'
-        state.speed = '25'
-        return state
-
-    def _make_cancel_state(self):
-        state = SigmetCancelState(self.header)
-        state.cancelSequence = '1'
-        state.cancelBeginningTime = '100930'
-        state.cancelEndingTime = '101430'
-        return state
-
-    def _make_custom_state(self):
-        state = SigmetCustomState(self.header)
-        state.text = 'ZJSA SANYA FIR OBSC TS'
-        return state
-
-    def fillHeader(self, sign='SIGMET'):
-        self.header.area = 'ZJSA'
-        self.header.sign = sign
-        self.header.sequence = '1'
-        self.header.beginningTime = '100930'
-        self.header.endingTime = '101430'
-        self.header.icao = 'ZJHK'
-
-    def formState(self, name):
-        return self.states[name]
+        self.graphic = StubGraphic()
 
     def showForm(self, name):
         self.shownForm = name
@@ -192,9 +138,32 @@ class TestSigmetPresenter:
 
     @pytest.fixture
     def presenter(self, view, context, conf, database):
-        presenter = SigmetPresenter(view, context, conf, SigmetRepository(database))
-        view.setHeader(presenter.draft.header)
-        return presenter
+        return SigmetPresenter(view, context, conf, SigmetRepository(database))
+
+    def fillDraft(self, draft, sign='SIGMET'):
+        draft.header.area = 'ZJSA'
+        draft.header.sign = sign
+        draft.header.sequence = '1'
+        draft.header.beginningTime = '100930'
+        draft.header.endingTime = '101430'
+        draft.header.icao = 'ZJHK'
+
+        for key in ('general', 'airmet'):
+            state = draft.bodies[key]
+            state.description = 'OBSC'
+            state.phenomenon = 'TS'
+            state.comeFrom = 'OBS'
+            state.observedTime = '0800'
+            state.flightLevelTop = '120'
+            state.direction = 'NE'
+            state.speed = '25'
+
+        cancel = draft.bodies['cancel']
+        cancel.cancelSequence = '1'
+        cancel.cancelBeginningTime = '100930'
+        cancel.cancelEndingTime = '101430'
+
+        draft.bodies['custom'].text = 'ZJSA SANYA FIR OBSC TS'
 
     def test_next_sequence_continues_todays_count(self, context, conf, database, frozen_time):
         store_sigmet(database, 'YUDD SIGMET 1 VALID 100730/101430 YUSO- YUDD SHANLON FIR OBSC TS=')
@@ -252,10 +221,10 @@ class TestSigmetPresenter:
         assert types(presenter.sigmets(category='SIGMET')) == ['WS', 'WC', 'WV']
         assert types(presenter.sigmets(category='AIRMET')) == ['WA']
 
-    def test_initialize_attaches_initial_body_and_shows_general_without_seeding(self, presenter, view):
+    def test_initialize_starts_on_general_without_seeding(self, presenter, view):
         presenter.initialize()
 
-        assert presenter.draft.body is view.states['general']
+        assert presenter.draft.body is presenter.draft.bodies['general']
         assert view.shownForm == 'general'
         assert view.seeded is None
 
@@ -269,7 +238,7 @@ class TestSigmetPresenter:
         assert presenter.draft.form == 'typhoon'
         assert presenter.draft.designator == 'WC'
         assert presenter.draft.header.designator == 'WC'
-        assert presenter.draft.body is view.states['typhoon']
+        assert presenter.draft.body is presenter.draft.bodies['typhoon']
         assert view.shownForm == 'typhoon'
         assert view.seeded == (1, None, None)
         assert view.graphic.modes == [('WC', 'template')]
@@ -302,7 +271,7 @@ class TestSigmetPresenter:
 
     def test_before_next_validates_and_previews(self, presenter, view):
         presenter.initialize()
-        view.fillHeader()
+        self.fillDraft(presenter.draft)
         messages = []
         view.finished.connect(messages.append)
 
@@ -316,7 +285,7 @@ class TestSigmetPresenter:
 
     def test_before_next_skips_preview_when_draft_or_graphic_rejected(self, presenter, view):
         presenter.initialize()
-        view.fillHeader()
+        self.fillDraft(presenter.draft)
         messages = []
         view.finished.connect(messages.append)
 
@@ -325,14 +294,14 @@ class TestSigmetPresenter:
         assert messages == []
 
         view.graphic.acceptable = True
-        view.header.sequence = ''
+        presenter.draft.header.sequence = ''
         view.submitted.emit()
         assert view.validated is True
         assert messages == []
 
     def test_has_acceptable_input_requires_graphic_only_for_sketch_forms(self, presenter, view):
         presenter.initialize()
-        view.fillHeader()
+        self.fillDraft(presenter.draft)
         assert presenter.hasAcceptableInput() is True
 
         view.graphic.acceptable = False
@@ -343,7 +312,7 @@ class TestSigmetPresenter:
 
     def test_enable_next_button_mirrors_input(self, presenter, view):
         presenter.initialize()
-        view.fillHeader()
+        self.fillDraft(presenter.draft)
 
         view.contentChanged.emit()
         assert view.enabled is True
@@ -355,12 +324,14 @@ class TestSigmetPresenter:
     def test_clear_empties_notification_header_view_and_resets_graphic(self, presenter, view, context):
         context.notification.sigmet.setState({'message': SIGMET_TEXT})
         presenter.initialize()
-        view.fillHeader()
+        self.fillDraft(presenter.draft)
 
         view.closed.emit()
 
         assert context.notification.sigmet.message() is None
         assert presenter.draft.header.sequence == ''
+        assert presenter.draft.bodies['general'].description == ''
+        assert presenter.draft.bodies['custom'].text == ''
         assert view.cleared is True
         assert view.graphic.modes == [('WS', 'template')]
         assert view.enabled is False
@@ -396,6 +367,7 @@ class TestSigmetEditor:
         assert not hasattr(editor, 'header')
         assert all(not hasattr(form, 'editor') for form in editor.forms.values())
         assert all(form.state.header is editor.presenter.draft.header for form in editor.forms.values())
+        assert all(form.state is editor.presenter.draft.bodies[name] for name, form in editor.forms.items())
 
     def test_category_follows_designator(self, editor, presenter):
         assert presenter.draft.category() == 'SIGMET'

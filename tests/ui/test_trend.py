@@ -32,7 +32,7 @@ def editor(qtbot, sender, conf, context):
 class TestTrendEditor:
 
     def test_construct(self, editor):
-        assert editor.trend.state is not None
+        assert editor.trend.state is editor.presenter.draft.state
         assert not editor.nextButton.isEnabled()
 
     def test_nosig(self, editor):
@@ -128,6 +128,7 @@ class TestTrendLoading:
         editor.presenter.loadFromMetar()
 
         trend = editor.trend
+        assert trend.state is editor.presenter.draft.state
         assert trend.wind.text() == '24008'
         assert trend.gust.text() == '15'
         assert trend.weatherWithIntensity.currentText() == '-RA'

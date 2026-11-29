@@ -5,7 +5,13 @@ import datetime
 import pytest
 
 from tafor.core.sigmet import SigmetDraft
-from tafor.core.sigmet.states import SigmetCustomState, SigmetGeneralState
+from tafor.core.sigmet.states import (
+    SigmetAshState,
+    SigmetCancelState,
+    SigmetCustomState,
+    SigmetGeneralState,
+    SigmetTyphoonState,
+)
 
 MOMENT = datetime.datetime(2026, 6, 10, 9, 30)
 
@@ -76,6 +82,52 @@ class TestFormSelection:
             SigmetDraft(form='cancel')
 
 
+    def test_selecting_unknown_form_raises(self):
+        d = draft()
+        with pytest.raises(ValueError):
+            d.select('unknown')
+
+
+class TestStateOwnership:
+
+    def test_draft_owns_header_and_all_six_bodies_without_qt(self):
+        d = SigmetDraft(unit='KT', length='NM')
+
+        assert set(d.bodies) == {'general', 'typhoon', 'ash', 'airmet', 'cancel', 'custom'}
+        assert isinstance(d.bodies['general'], SigmetGeneralState)
+        assert isinstance(d.bodies['typhoon'], SigmetTyphoonState)
+        assert isinstance(d.bodies['ash'], SigmetAshState)
+        assert isinstance(d.bodies['airmet'], SigmetGeneralState)
+        assert isinstance(d.bodies['cancel'], SigmetCancelState)
+        assert isinstance(d.bodies['custom'], SigmetCustomState)
+        assert all(body.header is d.header for body in d.bodies.values())
+        assert d.bodies['typhoon'].unit == 'KT'
+        assert d.bodies['typhoon'].length == 'NM'
+        assert d.bodies['ash'].isFieldAcceptable('speed', '150') is True
+        assert d.bodies['general'].isFieldAcceptable('speed', '150') is False
+        assert d.bodies['airmet'].isFieldAcceptable('flightLevelTop', '150') is True
+        assert d.bodies['airmet'].isFieldAcceptable('flightLevelTop', '200') is False
+
+    def test_select_switches_current_body(self):
+        d = SigmetDraft()
+        assert d.body is d.bodies['general']
+
+        d.select('typhoon')
+        assert d.body is d.bodies['typhoon']
+
+    def test_clear_empties_header_and_every_body(self):
+        d = SigmetDraft()
+        d.header.sequence = '5'
+        d.bodies['general'].description = 'SEV'
+        d.bodies['custom'].text = 'CUSTOM TEXT'
+
+        d.clear()
+
+        assert d.header.sequence == ''
+        assert d.bodies['general'].description == ''
+        assert d.bodies['custom'].text == ''
+
+
 class TestDerivedValues:
 
     def test_span_follows_the_designator(self):
@@ -112,9 +164,7 @@ class TestCompose:
 
     def test_the_heading_comes_from_the_drafts_own_facts(self):
         d = self.document('custom')
-        state = SigmetCustomState(d.header)
-        state.text = 'OBSC TS'
-        d.attach(state)
+        d.body.text = 'OBSC TS'
 
         message = d.compose()
 
@@ -124,33 +174,27 @@ class TestCompose:
 
     def test_a_sketch_location_reaches_the_body(self):
         d = self.document()
-        state = SigmetGeneralState('KMH', d.header)
-        state.description = 'SEV'
-        state.phenomenon = 'TS'
-        d.attach(state)
+        d.body.description = 'SEV'
+        d.body.phenomenon = 'TS'
 
         assert 'N2000 E11000' in d.compose({'location': 'N2000 E11000'}).text
 
     def test_a_body_without_a_sketch_composes_with_no_locations(self):
         d = self.document('custom')
-        state = SigmetCustomState(d.header)
-        state.text = 'OBSC TS'
-        d.attach(state)
+        d.body.text = 'OBSC TS'
 
         assert d.compose().text.endswith('OBSC TS=')
 
 
 class TestAcceptability:
 
-    def test_a_draft_without_a_body_is_not_acceptable(self):
+    def test_a_fresh_draft_is_not_acceptable(self):
         assert SigmetDraft().isAcceptable() is False
 
-    def test_the_attached_body_decides(self):
+    def test_the_selected_body_decides(self):
         d = TestCompose().document('custom')
-        state = SigmetCustomState(d.header)
-        d.attach(state)
 
         assert d.isAcceptable() is False
 
-        state.text = 'OBSC TS'
+        d.body.text = 'OBSC TS'
         assert d.isAcceptable() is True

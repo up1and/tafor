@@ -26,13 +26,13 @@ MOMENT = datetime.datetime(2026, 6, 10, 8, 0)
 
 
 @pytest.fixture
-def draft():
-    return SigmetDraft()
+def draft(conf):
+    return SigmetDraft(unit=conf.units.sigmetSpeed, length=conf.units.length)
 
 
 @pytest.fixture
 def general(qtbot, conf, draft, frozen_time):
-    widget = SigmetGeneral(header=draft.header, conf=conf)
+    widget = SigmetGeneral(state=draft.bodies['general'], conf=conf)
     begin(widget, 1)
     qtbot.addWidget(widget)
     return widget
@@ -40,7 +40,7 @@ def general(qtbot, conf, draft, frozen_time):
 
 @pytest.fixture
 def custom(qtbot, conf, draft, frozen_time):
-    widget = SigmetCustom(header=draft.header, conf=conf)
+    widget = SigmetCustom(state=draft.bodies['custom'], conf=conf)
     begin(widget, 1)
     qtbot.addWidget(widget)
     return widget
@@ -48,7 +48,7 @@ def custom(qtbot, conf, draft, frozen_time):
 
 @pytest.fixture
 def cancel(qtbot, conf, draft, frozen_time):
-    widget = SigmetCancel(header=draft.header, conf=conf)
+    widget = SigmetCancel(state=draft.bodies['cancel'], conf=conf)
     begin(widget, 1)
     qtbot.addWidget(widget)
     return widget
@@ -414,7 +414,7 @@ class TestStage4SigmetPipeline:
         assert general.state.flightLevelBase == '120'
 
     def test_ash_populate_does_not_mutate_state_or_emit_content_changed(self, qtbot, conf, draft):
-        ash = SigmetAsh(header=draft.header, conf=conf)
+        ash = SigmetAsh(state=draft.bodies['ash'], conf=conf)
         qtbot.addWidget(ash)
         ash.state.phenomenon = 'CLD'
         ash.state.isEruption = False

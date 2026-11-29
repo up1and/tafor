@@ -122,6 +122,8 @@ def editor30(qtbot, database):
 class TestTafEditor:
 
     def test_construct(self, editor, conf, context):
+        assert editor.primary.state is editor.draft.primary
+        assert all(g.state is editor.draft.groups[g.key] for g in editor.groups)
         assert editor.primary.state.icao == conf.airport
         assert editor.primary.state.spec == context.taf.spec
         assert len(editor.segments()) == 8

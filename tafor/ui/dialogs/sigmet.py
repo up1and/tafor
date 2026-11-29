@@ -25,11 +25,12 @@ class SigmetPresenter:
             fir=conf.firName if conf else '',
             airport=conf.airport if conf else '',
             bulletinNumber=(conf.bulletinNumber or '') if conf else '',
+            unit=conf.units.sigmetSpeed if conf else 'KMH',
+            length=conf.units.length if conf else 'KM',
         )
 
     def initialize(self):
         self.bindSignal()
-        self.draft.attach(self.view.formState(self.draft.form))
         self.view.showForm(self.draft.form)
 
     def nextSequence(self, designator):
@@ -99,7 +100,6 @@ class SigmetPresenter:
 
     def selectForm(self, form):
         changed = self.draft.select(form)
-        self.draft.attach(self.view.formState(form))
         self.view.showForm(form)
 
         if changed:
@@ -209,7 +209,7 @@ class SigmetPresenter:
 
     def clear(self):
         self.context.notification.sigmet.clear()
-        self.draft.header.clear()
+        self.draft.clear()
         self.view.clear()
         # re-render the canvas tool from the draft: modeChanged carries the
         # designator default back into state.mode, so the cleared state and
@@ -231,23 +231,23 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
         super().__init__(parent, sender, conf, context)
         self.setupUi(self)
         self.presenter = SigmetPresenter(self, context, conf, repository)
-        self.initUI(self.presenter.draft.header)
+        self.initUI(self.presenter.draft.bodies)
         self.bindSignal()
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Significant Meteorological Information'))
 
-    def initUI(self, header):
+    def initUI(self, states):
         self.graphic = SketchPanel(
             self,
             projection=self.context.layer.projection(),
             boundaries=self.context.layer.boundaries(),
         )
-        self.generalContent = SigmetGeneral(header=header, conf=self.conf)
-        self.typhoonContent = SigmetTyphoon(header=header, conf=self.conf)
-        self.ashContent = SigmetAsh(header=header, conf=self.conf)
-        self.airmetContent = AirmetGeneral(header=header, conf=self.conf)
-        self.cancelContent = SigmetCancel(header=header, conf=self.conf)
-        self.customForm = SigmetCustom(header=header, conf=self.conf)
+        self.generalContent = SigmetGeneral(state=states['general'], conf=self.conf)
+        self.typhoonContent = SigmetTyphoon(state=states['typhoon'], conf=self.conf)
+        self.ashContent = SigmetAsh(state=states['ash'], conf=self.conf)
+        self.airmetContent = AirmetGeneral(state=states['airmet'], conf=self.conf)
+        self.cancelContent = SigmetCancel(state=states['cancel'], conf=self.conf)
+        self.customForm = SigmetCustom(state=states['custom'], conf=self.conf)
 
         self.forms = {
             'general': self.generalContent,
@@ -298,9 +298,6 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
         for form in self.forms.values():
             form.contentChanged.connect(self.contentChanged.emit)
             form.notified.connect(self.showNotification)
-
-    def formState(self, name):
-        return self.forms[name].state
 
     def showForm(self, name):
         self.currentForm = self.forms[name]

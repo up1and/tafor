@@ -1,38 +1,111 @@
-from tafor.core.models import Taf
+import datetime
+
+from tafor.core.models import Taf, Trend
 from tafor.core.taf.compose import composeBody, composeHeading
 from tafor.core.taf.spec import CurrentTaf
+from tafor.core.taf.states import GroupState, PrimaryState, TemperatureState, TrendState
+from tafor.core.taf.validator import SegmentFieldSchema, TemperatureFieldSchema
 from tafor.core.utils.time import utcnow
+
+
+class TrendDraft:
+    """What the trend editor is drafting: a TrendState, its schema, and the
+    Trend message it composes.
+
+    Qt-free. Mirrors TafDraft / SigmetDraft so the trend editor does not
+    build schemas, parse METAR tokens, or assemble Trend models in UI code.
+    """
+
+    def __init__(self, unit='MPS', weathers=(), intensityWeathers=()):
+        self.unit = unit
+        self.intensityWeathers = tuple(intensityWeathers)
+        self.schema = SegmentFieldSchema(
+            weathers=weathers,
+            intensityWeathers=intensityWeathers,
+            indicator='TREND',
+        )
+        self.state = TrendState(unit=unit, schema=self.schema)
+
+    def load(self, tokens):
+        """Replace the state with one parsed from a METAR trend group's tokens."""
+        self.state = TrendState.fromTokens(
+            tokens,
+            self.unit,
+            self.intensityWeathers,
+            schema=self.schema,
+        )
+        return self.state
+
+    def compose(self):
+        """The Trend model this draft composes, closed with '='."""
+        return Trend(text=self.state.composeMessage() + '=')
+
+    def isAcceptable(self):
+        return self.state.isAcceptable()
+
+    def clear(self):
+        self.state.clear()
 
 
 class TafDraft:
     """What the editor is drafting: which report, which change groups, and the
     states behind them.
 
-    Qt-free. The pieces of knowledge that used to live in the widgets are here:
-    the period offset behind the prev/reset buttons, the change-group selection,
-    and -- since the groups read each other's windows -- the groups themselves,
-    keyed by which box they are. A group needs the primary's window and its
-    siblings' windows to make sense of its own period; asking the draft is what
-    keeps that a lookup rather than a walk up through the widgets.
+    Qt-free. Owns the entire document state tree (the primary report, its
+    temperature groups, and every change group) along with the period offset
+    behind the prev/reset buttons and the change-group selection. A group reads
+    the primary's window and its siblings' windows directly through the draft
+    rather than walking up through widgets.
 
     The vocabulary is the one the reports use: `primary` and `groups` are the
     states, `selected`/`selectedKeys()` are which of them are in this report.
     """
 
-    # The three change-group families, in the order they are reported. A group
-    # is a family plus a position in it (BECMG, 2); the position is the UI's
-    # knowledge, so it arrives as an argument rather than being read back out of
-    # a name.
-    families = ('FM', 'BECMG', 'TEMPO')
+    # The three change-group families in reporting order, mapped to slot counts.
+    families = {'FM': 1, 'BECMG': 3, 'TEMPO': 3}
 
-    def __init__(self, spec, bulletinNumber='', now=utcnow):
+    def __init__(
+        self,
+        spec,
+        unit='MPS',
+        icao='',
+        bulletinNumber='',
+        weathers=(),
+        intensityWeathers=(),
+        now=utcnow,
+    ):
         self.spec = spec
         self.now = now
         self.bulletinNumber = bulletinNumber
         self.offset = 0
         self.selected = set()
-        self.primary = None   # PrimaryState, attached once the primary exists
-        self.groups = {}      # (family, number) -> GroupState
+
+        primarySchema = SegmentFieldSchema(
+            weathers=weathers,
+            intensityWeathers=intensityWeathers,
+            indicator='PRIMARY',
+        )
+        groupSchema = SegmentFieldSchema(
+            weathers=weathers,
+            intensityWeathers=intensityWeathers,
+        )
+        tempSchema = TemperatureFieldSchema()
+
+        tempModes = ('max', 'min', 'max') if spec.duration == datetime.timedelta(hours=30) else ('max', 'min')
+        temperatures = [TemperatureState(mode, schema=tempSchema) for mode in tempModes]
+
+        self.primary = PrimaryState(
+            unit=unit,
+            icao=icao,
+            spec=spec,
+            temperatures=temperatures,
+            schema=primarySchema,
+        )
+        self.groups = {
+            (family, number): GroupState(unit=unit, indicator=family, schema=groupSchema)
+            for family, count in self.families.items()
+            for number in range(1, count + 1)
+        }
 
     def taf(self):
         """The report the current offset points at."""
@@ -80,21 +153,9 @@ class TafDraft:
         Keys, not groups: `groups` is the map from a key to the state behind it,
         so this is the "which ones" half and `selectedStates()` is the other.
         """
+        order = tuple(self.families)
         return tuple(sorted(self.selected,
-                            key=lambda group: (self.families.index(group[0]), group[1])))
-
-    def attach(self, primary):
-        """Take the primary report's state: the window every group reads."""
-        self.primary = primary
-
-    def register(self, key, state):
-        """Register the state behind one change group.
-
-        The editor calls this as it builds its segments: the key is the UI's
-        knowledge (which family, which box), the state is what everyone else
-        wants to reach.
-        """
-        self.groups[key] = state
+                            key=lambda group: (order.index(group[0]), group[1])))
 
     def selectedStates(self, family=None):
         """The states of the selected groups, in reporting order."""
