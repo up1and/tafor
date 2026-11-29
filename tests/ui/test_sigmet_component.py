@@ -81,7 +81,7 @@ class StubView(QObject):
         self.header = header
         self.states = {
             'general': self._make_general_state(self.unit),
-            'typhoon': SigmetTyphoonState(self.unit, self.header, 'KM'),
+            'typhoon': SigmetTyphoonState(self.unit, self.header, length='KM'),
             'ash': SigmetGeneralState(self.unit, self.header),
             'airmet': self._make_general_state(self.unit),
             'cancel': self._make_cancel_state(),
@@ -506,7 +506,7 @@ class TestSigmetEditor:
         state.description = 'SEV'
         state.phenomenon = 'TS'
         state.comeFrom = 'OBS'
-        state.observedTime = '100800'
+        state.observedTime = '0800'
         state.flightLevelFormat = ''
         state.flightLevelBase = '80'
         state.flightLevelTop = '120'
@@ -518,7 +518,7 @@ class TestSigmetEditor:
 
         assert message.text == '\n'.join([
             'ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-            '{} SEV TS OBS AT 100800Z FL080/120 MOV NE 25KMH NC='.format(conf.firName),
+            '{} SEV TS OBS AT 0800Z FL080/120 MOV NE 25KMH NC='.format(conf.firName),
         ])
 
     def test_a_field_that_never_collected_is_read_before_the_commit(self, editor, presenter):

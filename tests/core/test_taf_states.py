@@ -3,6 +3,7 @@ import datetime
 import pytest
 
 from tafor.core.taf.states import GroupState, PrimaryState, SegmentState, TemperatureState, TrendState
+from tafor.core.taf.validator import SegmentFieldSchema, TemperatureFieldSchema
 
 
 # One representative value per content field of SegmentState. "Acceptable"
@@ -306,3 +307,113 @@ class TestStateClear:
         state.clear()
         assert state.period == ''
         assert state.durations is None
+
+
+class TestFieldSchemas:
+
+    def test_partial_inputs_stay_on_state_while_excluded_from_composed_output(self):
+        schema = SegmentFieldSchema(weathers=['NSW', 'BR'], intensityWeathers=['RA'])
+        state = SegmentState(
+            'MPS',
+            wind='240',
+            gust='1',
+            visibility='500',
+            weather='B',
+            weatherWithIntensity='-R',
+            cloud1='SCT02',
+            cb='BKN03',
+            schema=schema,
+        )
+
+        assert state.wind == '240'
+        assert state.accepted('wind') == ''
+        assert state.clouds == []
+        assert state.composeWeather() == ''
+
+        state.wind = '24010'
+        state.cloud1 = 'SCT020'
+        state.cb = 'BKN030'
+        assert state.clouds == ['SCT020', 'BKN030CB']
+        assert state.composeWeather() == '24010MPS SCT020 BKN030CB'
+
+    def test_primary_schema_disallows_nsw_and_scopes_sequence_by_modifier(self):
+        schema = SegmentFieldSchema(weathers=['NSW', 'BR'], intensityWeathers=['RA'], indicator='PRIMARY')
+        state = PrimaryState('MPS', icao='ZSSS', schema=schema)
+        state.date = '101200'
+        state.period = '1012/1021'
+        state.wind = '27010'
+        state.visibility = '9999'
+        state.cloud1 = 'SCT020'
+        state.weather = 'NSW'
+        state.sequence = 'AAA'
+        state.temperatures = [
+            TemperatureState('max', value='12', time='1012', schema=TemperatureFieldSchema()),
+            TemperatureState('min', value='M03', time='1015', schema=TemperatureFieldSchema()),
+        ]
+
+        assert state.accepted('weather') == ''
+        assert state.accepted('sequence') == ''
+
+        state.modifier = 'AMD'
+        assert state.accepted('sequence') == 'AAA'
+        assert state.isAcceptable() is True
+
+        state.modifier = 'COR'
+        assert state.accepted('sequence') == ''
+        assert state.isAcceptable() is False
+
+        state.sequence = 'CCA'
+        assert state.accepted('sequence') == 'CCA'
+        assert state.isAcceptable() is True
+
+    def test_group_and_trend_period_schemas(self):
+        schema = SegmentFieldSchema(weathers=['NSW', 'BR'], intensityWeathers=['RA'])
+        becmg = GroupState('MPS', indicator='BECMG', wind='24010', period='1012', schema=schema)
+        assert becmg.accepted('period') == ''
+        assert becmg.isAcceptable() is False
+        assert becmg.composeMessage() == 'BECMG 24010MPS'
+
+        becmg.period = '1012/1014'
+        assert becmg.accepted('period') == '1012/1014'
+        assert becmg.isAcceptable() is True
+
+        fm = GroupState('MPS', indicator='FM', wind='24010', period='1012/1014', schema=schema)
+        assert fm.accepted('period') == ''
+        fm.period = '101200'
+        assert fm.accepted('period') == '101200'
+
+        trendState = TrendState('MPS', wind='24010', fmChecked=True, tlChecked=True, period='0915', schema=schema)
+        assert trendState.accepted('period') == ''
+        assert trendState.isAcceptable() is False
+
+        trendState.period = '0915/1015'
+        assert trendState.accepted('period') == '0915/1015'
+        assert trendState.isAcceptable() is True
+        assert trendState.composeMessage() == 'BECMG FM0915 TL1015 24010MPS'
+
+    def test_temperature_schema_filters_partial_values(self):
+        schema = TemperatureFieldSchema()
+        temp = TemperatureState('max', value='M', time='101', schema=schema)
+
+        assert temp.value == 'M'
+        assert temp.time == '101'
+        assert temp.accepted('value') == ''
+        assert temp.accepted('time') == ''
+        assert temp.isAcceptable() is False
+        assert temp.composeMessage() == ''
+
+        temp.value = 'M05'
+        temp.time = '1012'
+        assert temp.isAcceptable() is True
+        assert temp.composeMessage() == 'TXM05/1012Z'
+
+    def test_snapshot_returns_isolated_copy(self):
+        segment = SegmentState('MPS', wind='27010', cloud1='SCT020')
+        snap = segment.snapshot()
+        segment.wind = '09010'
+        assert snap.wind == '27010'
+
+        temp = TemperatureState('max', value='12', time='1012')
+        tempSnap = temp.snapshot()
+        temp.value = '15'
+        assert tempSnap.value == '12'

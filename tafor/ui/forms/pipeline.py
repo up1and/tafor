@@ -1,15 +1,14 @@
 class FormPipeline:
     """Minimal unidirectional state pipeline for form editors.
 
-    Holds raw widget input alongside derived domain state so edits, blurs,
-    and external updates flow in one direction without widget-to-widget loops.
+    Drives a state object directly so edits, blurs, and external updates
+    flow in one direction without widget-to-widget loops or duplicate buffers.
     """
 
     def __init__(
         self,
-        initial=None,
+        state,
         *,
-        apply=None,
         rules=None,
         validator=None,
         render=None,
@@ -17,9 +16,8 @@ class FormPipeline:
         changed=None,
         effect=None,
     ):
-        self.raw = dict(initial) if initial else {}
-        self.previous = dict(self.raw)
-        self.apply = apply
+        self.state = state
+        self.previous = state.snapshot()
         self.rules = rules
         self.validator = validator
         self.render = render
@@ -27,18 +25,19 @@ class FormPipeline:
         self.changed = changed
         self.effect = effect
 
-    def value(self, field, default=''):
-        """Return the current raw value for ``field``."""
-        return self.raw.get(field, default)
+    def value(self, field, default='', *, target=None):
+        """Return the current value for ``field`` on ``target`` (or ``self.state``)."""
+        return getattr(target or self.state, field, default)
 
-    def edit(self, patch, *, source='user', force=False):
+    def edit(self, patch, *, target=None, source='user', force=False):
         """Apply a partial input patch, derive state, render, and notify."""
         if not patch:
             return False
 
+        obj = target or self.state
         changed = {
             key for key, value in patch.items()
-            if key not in self.raw or self.raw[key] != value
+            if getattr(obj, key) != value
         }
         if not changed and not force:
             return False
@@ -46,33 +45,34 @@ class FormPipeline:
         if force and not changed:
             changed = set(patch.keys())
 
-        self.previous = dict(self.raw)
-        self.raw.update(patch)
+        self.previous = self.state.snapshot()
+        for key, value in patch.items():
+            setattr(obj, key, value)
         self.derive(changed, source)
         self.finish(changed, source)
         return True
 
-    def sync(self, raw, *, source='system', derive=False, changed=False):
-        """Replace the raw buffer from an external state snapshot and render."""
-        self.previous = dict(raw)
-        self.raw = dict(raw)
+    def sync(self, state=None, *, patch=None, source='system', derive=False, changed=False):
+        """Replace or patch the state snapshot and render."""
+        self.previous = self.state.snapshot()
+        if state is not None:
+            self.state = state
+        if patch:
+            for key, value in patch.items():
+                setattr(self.state, key, value)
         if derive:
-            self.derive(set(self.raw.keys()), source)
+            keys = set(patch.keys()) if patch else set()
+            self.derive(keys, source)
         if self.render:
             self.render()
         if changed and self.changed:
             self.changed()
 
     def derive(self, changed, source):
-        if self.apply:
-            self.apply(self.raw)
         if self.rules:
-            before = dict(self.raw)
-            self.rules(self.raw, self.previous, changed, source)
-            if self.apply and self.raw != before:
-                self.apply(self.raw)
+            self.rules(self.state, self.previous, changed, source)
 
-    def validate(self, scope=None):
+    def validate(self, scope=None, *, target=None):
         """Run validation for ``scope`` (or the full form when ``None``)."""
         if not self.validator:
             return []
@@ -84,13 +84,15 @@ class FormPipeline:
         patch, errors = result
         patch = patch or {}
         errors = list(errors or ())
+        obj = target or self.state
         changed = {
             key for key, value in patch.items()
-            if key not in self.raw or self.raw[key] != value
+            if getattr(obj, key) != value
         }
         if changed:
-            self.previous = dict(self.raw)
-            self.raw.update(patch)
+            self.previous = self.state.snapshot()
+            for key, value in patch.items():
+                setattr(obj, key, value)
             self.derive(changed, 'validate')
             self.finish(changed, 'validate')
 

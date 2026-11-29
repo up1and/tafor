@@ -18,26 +18,68 @@ from tafor.core.sigmet.rules import (
 )
 
 
-def _generalRaw(**overrides):
-    raw = {
-        'sequence': '1',
-        'beginningTime': '100810',
-        'endingTime': '101210',
-        'description': 'EMBD',
-        'phenomenon': 'TS',
-        'intensityChange': 'NC',
-        'comeFrom': 'FCST',
-        'observedTime': '',
-        'hasForecast': False,
-        'forecastTime': '',
-        'flightLevelFormat': 'TOP',
-        'flightLevelBase': '',
-        'flightLevelTop': '360',
-        'direction': 'N',
-        'speed': '20',
-    }
-    raw.update(overrides)
-    return raw
+from tafor.core.sigmet.states import (
+    SigmetAshState,
+    SigmetCancelState,
+    SigmetCustomState,
+    SigmetGeneralState,
+    SigmetHeaderState,
+    SigmetTyphoonState,
+)
+
+
+def _header(sequence='1', beginningTime='100810', endingTime='101210'):
+    return SigmetHeaderState(
+        sequence=sequence,
+        beginningTime=beginningTime,
+        endingTime=endingTime,
+    )
+
+
+def _generalState(**overrides):
+    headerFields = {'sequence', 'beginningTime', 'endingTime'}
+    header = _header(**{k: overrides.pop(k) for k in list(overrides) if k in headerFields})
+    state = SigmetGeneralState(
+        'KMH',
+        header,
+        description='EMBD',
+        phenomenon='TS',
+        intensityChange='NC',
+        comeFrom='FCST',
+        observedTime='',
+        hasForecast=False,
+        forecastTime='',
+        flightLevelFormat='TOP',
+        flightLevelBase='',
+        flightLevelTop='360',
+        direction='N',
+        speed='20',
+    )
+    for k, v in overrides.items():
+        setattr(state, k, v)
+    return state
+
+
+def _typhoonState(**overrides):
+    headerFields = {'sequence', 'beginningTime', 'endingTime'}
+    header = _header(**{k: overrides.pop(k) for k in list(overrides) if k in headerFields})
+    state = SigmetTyphoonState(
+        'KMH',
+        header,
+        length='KM',
+        phenomenon='TC',
+        name='YAGI',
+        comeFrom='OBS',
+        observedTime='',
+        hasForecast=False,
+        forecastTime='',
+        direction='N',
+        speed='20',
+        intensityChange='NC',
+    )
+    for k, v in overrides.items():
+        setattr(state, k, v)
+    return state
 
 
 class TestPureSigmetRulesModule:
@@ -59,48 +101,48 @@ class TestPureSigmetRulesModule:
 class TestSigmetPartRules:
 
     def test_flight_level_rules_clear_masked_endpoint(self):
-        raw = _generalRaw(flightLevelFormat='TOP', flightLevelBase='080', flightLevelTop='360')
-        flightLevelRules(raw, dict(raw), {'flightLevelFormat'}, 'user')
-        assert raw['flightLevelBase'] == ''
-        assert raw['flightLevelTop'] == '360'
+        state = _generalState(flightLevelFormat='TOP', flightLevelBase='080', flightLevelTop='360')
+        flightLevelRules(state, state.snapshot(), {'flightLevelFormat'}, 'user')
+        assert state.flightLevelBase == ''
+        assert state.flightLevelTop == '360'
 
-        raw = _generalRaw(flightLevelFormat='ABV', flightLevelBase='080', flightLevelTop='360')
-        flightLevelRules(raw, dict(raw), {'flightLevelFormat'}, 'user')
-        assert raw['flightLevelBase'] == '080'
-        assert raw['flightLevelTop'] == ''
+        state = _generalState(flightLevelFormat='ABV', flightLevelBase='080', flightLevelTop='360')
+        flightLevelRules(state, state.snapshot(), {'flightLevelFormat'}, 'user')
+        assert state.flightLevelBase == '080'
+        assert state.flightLevelTop == ''
 
     def test_movement_rules_clear_speed_when_stationary(self):
-        raw = _generalRaw(direction='STNR', speed='25')
-        movementRules(raw, dict(raw), {'direction'}, 'user')
-        assert raw['speed'] == ''
+        state = _generalState(direction='STNR', speed='25')
+        movementRules(state, state.snapshot(), {'direction'}, 'user')
+        assert state.speed == ''
 
     def test_observation_rules_sync_and_clear_by_source(self):
-        previous = _generalRaw(comeFrom='FCST', observedTime='')
-        raw = _generalRaw(comeFrom='OBS', observedTime='')
-        observationRules(raw, previous, {'comeFrom'}, 'user')
-        assert raw['observedTime'] == '0810'
+        previous = _generalState(comeFrom='FCST', observedTime='')
+        state = _generalState(comeFrom='OBS', observedTime='')
+        observationRules(state, previous, {'comeFrom'}, 'user')
+        assert state.observedTime == '0810'
 
         # Switching away from OBS clears observedTime when it matches beginningTime suffix
-        previous = dict(raw)
-        raw['comeFrom'] = 'FCST'
-        observationRules(raw, previous, {'comeFrom'}, 'user')
-        assert raw['observedTime'] == ''
+        previous = state.snapshot()
+        state.comeFrom = 'FCST'
+        observationRules(state, previous, {'comeFrom'}, 'user')
+        assert state.observedTime == ''
 
         # collect preserves manual values
-        raw = _generalRaw(comeFrom='OBS', observedTime='0750')
-        observationRules(raw, dict(raw), set(raw.keys()), 'collect')
-        assert raw['observedTime'] == '0750'
+        state = _generalState(comeFrom='OBS', observedTime='0750')
+        observationRules(state, state.snapshot(), {'comeFrom', 'observedTime'}, 'collect')
+        assert state.observedTime == '0750'
 
     def test_forecast_rules_sync_and_clear_on_overlap(self):
-        previous = _generalRaw(hasForecast=False, forecastTime='')
-        raw = _generalRaw(hasForecast=True, forecastTime='')
-        forecastRules(raw, previous, {'hasForecast'}, 'overlap', hasDurations=True)
-        assert raw['forecastTime'] == '1210'
+        previous = _generalState(hasForecast=False, forecastTime='')
+        state = _generalState(hasForecast=True, forecastTime='')
+        forecastRules(state, previous, {'hasForecast'}, 'overlap', hasDurations=True)
+        assert state.forecastTime == '1210'
 
-        previous = dict(raw)
-        raw['hasForecast'] = False
-        forecastRules(raw, previous, {'hasForecast'}, 'overlap', hasDurations=True)
-        assert raw['forecastTime'] == ''
+        previous = state.snapshot()
+        state.hasForecast = False
+        forecastRules(state, previous, {'hasForecast'}, 'overlap', hasDurations=True)
+        assert state.forecastTime == ''
 
 
 class TestSigmetConcreteRules:
@@ -111,11 +153,11 @@ class TestSigmetConcreteRules:
     }
 
     def test_general_rules_update_phenomenon_and_flight_level_format(self):
-        previous = _generalRaw()
-        raw = _generalRaw(description='SEV')
+        previous = _generalState()
+        state = _generalState(description='SEV')
 
         generalRules(
-            raw,
+            state,
             previous,
             {'description'},
             'user',
@@ -123,18 +165,18 @@ class TestSigmetConcreteRules:
             defaultPhenomena=['TS', 'TSGR'],
         )
 
-        assert raw['phenomenon'] == 'TURB'
-        assert raw['flightLevelFormat'] == ''
+        assert state.phenomenon == 'TURB'
+        assert state.flightLevelFormat == ''
         assert 'TOP' not in flightLevelFormats('TURB')
 
     def test_ash_rules_derive_is_eruption(self):
-        raw = {'phenomenon': 'CLD', 'flightLevelFormat': '', 'direction': 'N', 'comeFrom': 'FCST', 'hasForecast': False}
-        ashRules(raw, dict(raw), {'phenomenon'}, 'user', hasDurations=False)
-        assert raw['isEruption'] is False
+        state = SigmetAshState('KMH', _header(), phenomenon='CLD', direction='N', comeFrom='FCST')
+        ashRules(state, state.snapshot(), {'phenomenon'}, 'user', hasDurations=False)
+        assert state.isEruption is False
 
-        raw['phenomenon'] = 'ERUPTION'
-        ashRules(raw, dict(raw), {'phenomenon'}, 'user', hasDurations=False)
-        assert raw['isEruption'] is True
+        state.phenomenon = 'ERUPTION'
+        ashRules(state, state.snapshot(), {'phenomenon'}, 'user', hasDurations=False)
+        assert state.isEruption is True
 
     def test_typhoon_rules_recompute_forecast_only_on_user_edits(self):
         called = []
@@ -143,24 +185,24 @@ class TestSigmetConcreteRules:
             called.append(True)
             return ('N2200', 'E11500')
 
-        previous = _generalRaw(speed='10', forecastLatitude='', forecastLongitude='')
-        raw = _generalRaw(speed='20', forecastLatitude='', forecastLongitude='')
-        typhoonRules(raw, previous, {'speed'}, 'user', calcForecast=fakeCalc)
+        previous = _typhoonState(speed='10', forecastLatitude='', forecastLongitude='')
+        state = _typhoonState(speed='20', forecastLatitude='', forecastLongitude='')
+        typhoonRules(state, previous, {'speed'}, 'user', calcForecast=fakeCalc)
         assert called == [True]
-        assert (raw['forecastLatitude'], raw['forecastLongitude']) == ('N2200', 'E11500')
+        assert (state.forecastLatitude, state.forecastLongitude) == ('N2200', 'E11500')
 
         # Map/advisory updates never overwrite coordinates with calcForecast
         called.clear()
-        mapRaw = _generalRaw(speed='20', forecastLatitude='N2300', forecastLongitude='E11600')
-        typhoonRules(mapRaw, previous, {'speed', 'forecastLatitude', 'forecastLongitude'}, 'map', calcForecast=fakeCalc)
+        mapState = _typhoonState(speed='20', forecastLatitude='N2300', forecastLongitude='E11600')
+        typhoonRules(mapState, previous, {'speed', 'forecastLatitude', 'forecastLongitude'}, 'map', calcForecast=fakeCalc)
         assert called == []
-        assert (mapRaw['forecastLatitude'], mapRaw['forecastLongitude']) == ('N2300', 'E11600')
+        assert (mapState.forecastLatitude, mapState.forecastLongitude) == ('N2300', 'E11600')
 
     def test_custom_rules_filter_and_uppercase(self):
         assert filterCustomText('embd ts= #12/3') == 'EMBD TS 12/3'
-        raw = {'text': 'embd ts='}
-        customRules(raw, {}, {'text'}, 'user')
-        assert raw['text'] == 'EMBD TS'
+        state = SigmetCustomState(_header(), text='embd ts=')
+        customRules(state, state.snapshot(), {'text'}, 'user')
+        assert state.text == 'EMBD TS'
 
     def test_cancel_rules_fill_candidate_valid_and_sync_header(self):
         now = datetime.datetime(2026, 6, 10, 8, 0)
@@ -168,34 +210,33 @@ class TestSigmetConcreteRules:
         def resolveValid(key):
             return '100930/101430' if key in (0, '2') else None
 
-        def adjustBeginning(raw, cancelBegin, cancelEnd):
+        def adjustBeginning(target, cancelBegin, cancelEnd):
             if cancelEnd:
-                raw['endingTime'] = cancelEnd
+                target.header.endingTime = cancelEnd
             if cancelBegin:
-                raw['beginningTime'] = adjustCancelBeginning(
+                target.header.beginningTime = adjustCancelBeginning(
                     cancelBegin,
                     now + datetime.timedelta(minutes=10),
-                    raw.get('endingTime', ''),
+                    target.header.endingTime,
                     now,
                 ).strftime('%d%H%M')
 
-        raw = {
-            'cancelIndex': 0,
-            'cancelSequence': '2',
-            'cancelBeginningTime': '',
-            'cancelEndingTime': '',
-            'beginningTime': '100810',
-            'endingTime': '101210',
-        }
+        state = SigmetCancelState(
+            _header(),
+            cancelIndex=0,
+            cancelSequence='2',
+            cancelBeginningTime='',
+            cancelEndingTime='',
+        )
         cancelRules(
-            raw,
-            {},
+            state,
+            state.snapshot(),
             {'cancelIndex', 'cancelSequence'},
             'seed',
             resolveValid=resolveValid,
             adjustBeginning=adjustBeginning,
         )
-        assert raw['cancelBeginningTime'] == '100930'
-        assert raw['cancelEndingTime'] == '101430'
-        assert raw['endingTime'] == '101430'
-        assert raw['beginningTime'] == '100930'
+        assert state.cancelBeginningTime == '100930'
+        assert state.cancelEndingTime == '101430'
+        assert state.header.endingTime == '101430'
+        assert state.header.beginningTime == '100930'

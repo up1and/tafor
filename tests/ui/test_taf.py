@@ -1217,7 +1217,9 @@ class TestStage3Pipeline:
         primary = open_header(editor)
         primary.wind.setText('240')
         primary.wind.textEdited.emit('240')
-        assert primary.state.wind == ''
+        assert primary.state.wind == '240'
+        assert primary.state.accepted('wind') == ''
+        assert '240' not in primary.message()
         assert primary.pipeline.value('wind') == '240'
 
         primary.amd.click()

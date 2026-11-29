@@ -262,7 +262,12 @@ class TestSigmetCustom:
     def test_sync_to_state_strips_whitespace(self, custom):
         user_edit(custom.text, ' TS OBS ')
 
-        assert custom.state.text == 'TS OBS'
+        assert custom.state.text == ' TS OBS '
+        assert custom.state.accepted('text') == 'TS OBS'
+        assert custom.state.isAcceptable() is True
+
+        user_edit(custom.text, '   ')
+        assert custom.state.isAcceptable() is False
 
 
 class TestSigmetCancel:

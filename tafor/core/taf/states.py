@@ -1,45 +1,101 @@
+from dataclasses import dataclass, field, replace
+
 from tafor.core.taf.spec import SpecFC
 
 
+@dataclass
 class TemperatureState:
+    mode: str = 'max'
+    value: str = ''
+    time: str = ''
+    schema: object = field(default=None, repr=False, compare=False)
 
-    def __init__(self, mode="max"):
-        self.mode = mode
-        self.value = ""
-        self.time = ""
+    def accepted(self, name):
+        value = getattr(self, name)
+        if self.schema is None:
+            return value
+        return value if self.schema.isAcceptable(name, value, self) else ""
+
+    def isFieldAcceptable(self, name, value=None):
+        val = getattr(self, name) if value is None else value
+        if self.schema is None:
+            return bool(val)
+        return self.schema.isAcceptable(name, val, self)
 
     def isAcceptable(self):
-        return bool(self.value and self.time)
+        return bool(self.accepted("value") and self.accepted("time"))
 
     def composeMessage(self):
         if not self.isAcceptable():
             return ""
         prefix = "TX" if self.mode == "max" else "TN"
-        return f"{prefix}{self.value}/{self.time}Z"
+        return f"{prefix}{self.accepted('value')}/{self.accepted('time')}Z"
 
     def clear(self):
         self.value = ""
         self.time = ""
 
+    def snapshot(self):
+        return replace(self)
 
+
+@dataclass
 class SegmentState:
+    unit: str
+    wind: str = ''
+    gust: str = ''
+    visibility: str = ''
+    weather: str = ''
+    weatherWithIntensity: str = ''
+    cloud1: str = ''
+    cloud2: str = ''
+    cloud3: str = ''
+    cb: str = ''
+    isCavok: bool = False
+    isNsc: bool = False
+    schema: object = field(default=None, repr=False, compare=False)
 
-    def __init__(self, unit):
-        self.unit = unit
-        self.wind = ""
-        self.gust = ""
-        self.visibility = ""
-        self.weather = ""
-        self.weatherWithIntensity = ""
+    def accepted(self, name):
+        value = getattr(self, name)
+        if self.schema is None:
+            return value
+        return value if self.schema.isAcceptable(name, value, self) else ""
+
+    def isFieldAcceptable(self, name, value=None):
+        val = getattr(self, name) if value is None else value
+        if self.schema is None:
+            return bool(val)
+        return self.schema.isAcceptable(name, val, self)
+
+    @property
+    def clouds(self):
         # Every layer, the CB one included. A CB layer is an independent
         # phenomena layer, marked by its 'CB' suffix: ["FEW030", "BKN040CB"]
-        self.clouds = []
-        self.isCavok = False
-        self.isNsc = False
+        layers = [self.accepted(name) for name in ("cloud1", "cloud2", "cloud3")]
+        layers = [cloud for cloud in layers if cloud]
+        cb = self.accepted("cb")
+        if cb:
+            layers.append(cb + "CB")
+        return layers
+
+    @clouds.setter
+    def clouds(self, value):
+        layers = [cloud for cloud in value if cloud and not cloud.endswith("CB")]
+        cb = next((cloud[:-2] for cloud in value if cloud and cloud.endswith("CB")), "")
+        self.cloud1 = layers[0] if len(layers) > 0 else ""
+        self.cloud2 = layers[1] if len(layers) > 1 else ""
+        self.cloud3 = layers[2] if len(layers) > 2 else ""
+        self.cb = cb
 
     def composeWeather(self):
-        if self.wind:
-            winds = f"{self.wind}G{self.gust}{self.unit}" if self.gust else f"{self.wind}{self.unit}"
+        wind = self.accepted("wind")
+        gust = self.accepted("gust")
+        visibility = self.accepted("visibility")
+        weather = self.accepted("weather")
+        weatherWithIntensity = self.accepted("weatherWithIntensity")
+
+        if wind:
+            winds = f"{wind}G{gust}{self.unit}" if gust else f"{wind}{self.unit}"
         else:
             winds = None
 
@@ -48,12 +104,12 @@ class SegmentState:
         if self.isCavok:
             elements = [winds, "CAVOK"]
         elif self.isNsc:
-            if any([self.weather, self.weatherWithIntensity]) or (self.visibility and self.visibility != '9999'):
-                elements = [winds, self.visibility, self.weatherWithIntensity, self.weather, "NSC"]
+            if any([weather, weatherWithIntensity]) or (visibility and visibility != '9999'):
+                elements = [winds, visibility, weatherWithIntensity, weather, "NSC"]
             else:
                 elements = [winds, "CAVOK"]
         else:
-            elements = [winds, self.visibility, self.weatherWithIntensity, self.weather] + sortedClouds
+            elements = [winds, visibility, weatherWithIntensity, weather] + sortedClouds
 
         return " ".join(filter(None, elements))
 
@@ -63,23 +119,27 @@ class SegmentState:
         self.visibility = ""
         self.weather = ""
         self.weatherWithIntensity = ""
-        self.clouds = []
+        self.cloud1 = ""
+        self.cloud2 = ""
+        self.cloud3 = ""
+        self.cb = ""
         self.isCavok = False
         self.isNsc = False
 
+    def snapshot(self):
+        return replace(self)
 
+
+@dataclass
 class PrimaryState(SegmentState):
-
-    def __init__(self, unit, icao="", spec=SpecFC):
-        super().__init__(unit)
-        self.icao = icao
-        self.spec = spec
-        self.date = ""
-        self.period = ""
-        self.durations = None  # (start, end) datetime tuple, derived from period
-        self.modifier = None  # None (normal report), 'AMD', 'COR' or 'CNL'
-        self.sequence = ""
-        self.temperatures = []  # List of TemperatureState, in reporting order
+    icao: str = ''
+    spec: object = SpecFC
+    date: str = ''
+    period: str = ''
+    durations: object = None  # (start, end) datetime tuple, derived from period
+    modifier: object = None  # None (normal report), 'AMD', 'COR' or 'CNL'
+    sequence: str = ''
+    temperatures: list = field(default_factory=list)  # List of TemperatureState, in reporting order
 
     def addTemperature(self, state):
         """Register a temperature group's state.
@@ -90,36 +150,42 @@ class PrimaryState(SegmentState):
         """
         self.temperatures.append(state)
 
+    def snapshot(self):
+        return replace(self, temperatures=[t.snapshot() for t in self.temperatures])
+
     def isAcceptable(self):
+        date = self.accepted("date")
+        sequence = self.accepted("sequence")
         if self.modifier == "CNL":
-            return bool(self.icao and self.date and self.period and self.sequence)
+            return bool(self.icao and date and self.period and sequence)
 
-        headerOk = bool(self.icao and self.date and self.period)
+        headerOk = bool(self.icao and date and self.period)
 
-        hasWind = bool(self.wind)
+        hasWind = bool(self.accepted("wind"))
         hasClouds = bool(self.clouds)
-        weatherOk = hasWind and (self.isCavok or self.isNsc or (bool(self.visibility) and hasClouds))
+        weatherOk = hasWind and (self.isCavok or self.isNsc or (bool(self.accepted("visibility")) and hasClouds))
 
         tempsOk = all(t.isAcceptable() for t in self.temperatures)
 
-        sequenceOk = bool(self.sequence) if self.modifier in ("AMD", "COR") else True
+        sequenceOk = bool(sequence) if self.modifier in ("AMD", "COR") else True
 
         return headerOk and weatherOk and sequenceOk and tempsOk
 
     def composeMessage(self):
+        date = self.accepted("date")
         if self.modifier == "CNL":
             amd = "AMD"
-            messages = ["TAF", amd, self.icao, self.date + "Z" if self.date else "", self.period, "CNL"]
+            messages = ["TAF", amd, self.icao, date + "Z" if date else "", self.period, "CNL"]
             return " ".join(filter(None, messages))
 
         weatherPart = self.composeWeather()
 
         amd = "AMD" if self.modifier == "AMD" else ""
         cor = "COR" if self.modifier == "COR" else ""
-        timez = self.date + "Z" if self.date else ""
+        timez = date + "Z" if date else ""
 
         validTemps = [t for t in self.temperatures if t.isAcceptable()]
-        sortedTemps = sorted(validTemps, key=lambda t: (0 if t.mode == "max" else 1, t.time))
+        sortedTemps = sorted(validTemps, key=lambda t: (0 if t.mode == "max" else 1, t.accepted("time")))
         tempTexts = [t.composeMessage() for t in sortedTemps]
 
         messages = ["TAF", amd, cor, self.icao, timez, self.period, weatherPart] + tempTexts
@@ -136,24 +202,23 @@ class PrimaryState(SegmentState):
             t.clear()
 
 
+@dataclass
 class GroupState(SegmentState):
-
-    def __init__(self, unit, indicator="TEMPO"):
-        super().__init__(unit)
-        self.indicator = indicator  # FM, BECMG, TEMPO
-        self.period = ""
-        self.durations = None  # (start, end) datetime tuple
+    indicator: str = 'TEMPO'  # FM, BECMG, TEMPO
+    period: str = ''
+    durations: object = None  # (start, end) datetime tuple
 
     def isAcceptable(self):
-        return bool(self.period) and bool(self.composeWeather())
+        return bool(self.accepted("period")) and bool(self.composeWeather())
 
     def composeMessage(self):
         weatherPart = self.composeWeather()
+        period = self.accepted("period")
 
         if self.indicator == "FM":
-            return f"FM{self.period} {weatherPart}".strip()
+            return " ".join(filter(None, [f"FM{period}", weatherPart]))
         else:
-            return f"{self.indicator} {self.period} {weatherPart}".strip()
+            return " ".join(filter(None, [self.indicator, period, weatherPart]))
 
     def clear(self):
         super().clear()
@@ -163,19 +228,17 @@ class GroupState(SegmentState):
         self.durations = None
 
 
+@dataclass
 class TrendState(SegmentState):
-
-    def __init__(self, unit):
-        super().__init__(unit)
-        self.isNosig = False
-        self.indicator = "BECMG"  # BECMG or TEMPO, as in GroupState
-        self.atChecked = False
-        self.fmChecked = False
-        self.tlChecked = False
-        self.period = ""
+    isNosig: bool = False
+    indicator: str = 'BECMG'  # BECMG or TEMPO, as in GroupState
+    atChecked: bool = False
+    fmChecked: bool = False
+    tlChecked: bool = False
+    period: str = ''
 
     @classmethod
-    def fromTokens(cls, tokens, unit, intensityWeather):
+    def fromTokens(cls, tokens, unit, intensityWeather, schema=None):
         """Read a parsed trend group's tokens into a state.
 
         The token vocabulary is the parser's and the state is the editor's;
@@ -185,7 +248,7 @@ class TrendState(SegmentState):
         ``intensityWeather`` is the configured phenomena that belong in the
         intensity box; the box is the one whose validator will keep them.
         """
-        state = cls(unit)
+        state = cls(unit, schema=schema)
         state.isNosig = 'nosig' in tokens
 
         if 'sign' in tokens:
@@ -231,11 +294,12 @@ class TrendState(SegmentState):
             # The CB layer is a `clouds` entry marked by its suffix; TCU
             # stays a layer, because the CB box re-suffixes with 'CB'. SKC
             # stays one too: only NSC has a box of its own.
-            state.clouds = [cloud for cloud in clouds
-                            if cloud != 'NSC' and not cloud.endswith('CB')]
+            cloudLayers = [cloud for cloud in clouds
+                           if cloud != 'NSC' and not cloud.endswith('CB')]
             cb = next((cloud for cloud in clouds if cloud.endswith('CB')), None)
             if cb:
-                state.clouds.append(cb)
+                cloudLayers.append(cb)
+            state.clouds = cloudLayers
 
         state.isCavok = 'cavok' in tokens
         return state
@@ -247,7 +311,7 @@ class TrendState(SegmentState):
         weatherOk = bool(self.composeWeather())
 
         if any([self.atChecked, self.fmChecked, self.tlChecked]):
-            return bool(self.period) and weatherOk
+            return bool(self.accepted("period")) and weatherOk
 
         return weatherOk
 
@@ -256,11 +320,12 @@ class TrendState(SegmentState):
             return "NOSIG"
 
         weatherPart = self.composeWeather()
+        period = self.accepted("period")
 
         messages = [self.indicator]
         if self.atChecked or self.fmChecked or self.tlChecked:
             if self.fmChecked and self.tlChecked:
-                parts = self.period.split('/')
+                parts = period.split('/')
                 if len(parts) == 2:
                     messages.append(f"FM{parts[0]} TL{parts[1]}")
             else:
@@ -268,7 +333,7 @@ class TrendState(SegmentState):
                 if self.atChecked: prefix = "AT"
                 elif self.fmChecked: prefix = "FM"
                 elif self.tlChecked: prefix = "TL"
-                messages.append(f"{prefix}{self.period}")
+                messages.append(f"{prefix}{period}")
 
         messages.append(weatherPart)
         return " ".join(filter(None, messages))

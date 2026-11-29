@@ -1,18 +1,19 @@
+from dataclasses import dataclass, field, replace
+
 from tafor.core.geometry.coordinate import calcPosition, directionDegrees
 from tafor.core.sigmet.compose import composeBody
 from tafor.core.utils.time import parseTime
 
 
+@dataclass
 class SigmetHeaderState:
-
-    def __init__(self, designator='WS'):
-        self.designator = designator
-        self.area = ''
-        self.sign = ''
-        self.sequence = ''
-        self.beginningTime = ''
-        self.endingTime = ''
-        self.icao = ''
+    designator: str = 'WS'
+    area: str = ''
+    sign: str = ''
+    sequence: str = ''
+    beginningTime: str = ''
+    endingTime: str = ''
+    icao: str = ''
 
     def compose(self):
         return '{} {} {} VALID {}/{} {}-'.format(
@@ -32,15 +33,26 @@ class SigmetHeaderState:
         self.endingTime = ''
         self.icao = ''
 
+    def snapshot(self):
+        return replace(self)
+
 
 class MessageState:
 
-    def __init__(self, header):
-        # The header is the document's, not this body's: the editor hands the
-        # same object to all six forms, so there is one sequence, one validity
-        # and one area.
-        self.header = header
-        self.durations = None
+    def snapshot(self):
+        return replace(self, header=self.header.snapshot())
+
+    def accepted(self, name):
+        value = getattr(self, name)
+        if self.schema is None:
+            return value
+        return value if self.schema.isAcceptable(name, value, self) else ''
+
+    def isFieldAcceptable(self, name, value=None):
+        val = getattr(self, name) if value is None else value
+        if self.schema is None:
+            return bool(val)
+        return self.schema.isAcceptable(name, val, self)
 
     def clear(self):
         """Empty the body's own fields.
@@ -52,45 +64,52 @@ class MessageState:
         self.durations = None
 
 
+@dataclass
 class SigmetState(MessageState):
-
-    def __init__(self, unit, header):
-        super().__init__(header)
-        self.comeFrom = ''
-        self.observedTime = ''
-        self.flightLevelFormat = ''
-        self.flightLevelBase = ''
-        self.flightLevelTop = ''
-        self.direction = ''
-        self.speed = ''
-        self.unit = unit
-        self.intensityChange = ''
-        self.forecastTime = ''
-        self.hasForecast = False
+    unit: str
+    # The header is the document's, not this body's: the editor hands the
+    # same object to all six forms, so there is one sequence, one validity
+    # and one area.
+    header: SigmetHeaderState
+    durations: object = None
+    comeFrom: str = ''
+    observedTime: str = ''
+    flightLevelFormat: str = ''
+    flightLevelBase: str = ''
+    flightLevelTop: str = ''
+    direction: str = ''
+    speed: str = ''
+    intensityChange: str = ''
+    forecastTime: str = ''
+    hasForecast: bool = False
+    mode: str = 'polygon'
+    schema: object = field(default=None, repr=False, compare=False)
 
     def observation(self):
+        observedTime = self.accepted('observedTime')
         if self.comeFrom == 'OBS':
-            return 'OBS AT {}Z'.format(self.observedTime) if self.observedTime else ''
+            return 'OBS AT {}Z'.format(observedTime) if observedTime else ''
         else:
-            return '{} AT {}Z'.format(self.comeFrom, self.observedTime) if self.observedTime else self.comeFrom
+            return '{} AT {}Z'.format(self.comeFrom, observedTime) if observedTime else self.comeFrom
 
     def movement(self):
         if self.direction == 'STNR':
             return self.direction
 
-        if not self.speed:
+        speed = self.accepted('speed')
+        if not speed:
             return None
 
         return 'MOV {movement} {speed}{unit}'.format(
             movement=self.direction,
-            speed=int(self.speed),
+            speed=int(speed),
             unit=self.unit,
         )
 
     def flightLevel(self):
         format = self.flightLevelFormat
-        base = self.flightLevelBase
-        top = self.flightLevelTop
+        base = self.accepted('flightLevelBase')
+        top = self.accepted('flightLevelTop')
 
         if base:
             base = str(int(base)).zfill(3)
@@ -98,6 +117,7 @@ class SigmetState(MessageState):
         if top:
             top = str(int(top)).zfill(3)
 
+        text = ''
         if not format:
             if base and top:
                 text = 'FL{}/{}'.format(base, top) if all([top, base]) else ''
@@ -117,7 +137,8 @@ class SigmetState(MessageState):
         return text
 
     def forecast(self):
-        return 'FCST AT {}Z'.format(self.forecastTime) if self.forecastTime else ''
+        forecastTime = self.accepted('forecastTime')
+        return 'FCST AT {}Z'.format(forecastTime) if forecastTime else ''
 
     def clear(self):
         super().clear()
@@ -131,14 +152,13 @@ class SigmetState(MessageState):
         self.intensityChange = ''
         self.forecastTime = ''
         self.hasForecast = False
+        self.mode = 'polygon'
 
 
+@dataclass
 class SigmetGeneralState(SigmetState):
-
-    def __init__(self, unit, header):
-        super().__init__(unit, header)
-        self.description = ''
-        self.phenomenon = ''
+    description: str = ''
+    phenomenon: str = ''
 
     def hazard(self):
         items = [self.description, self.phenomenon]
@@ -165,7 +185,7 @@ class SigmetGeneralState(SigmetState):
     def isAcceptable(self):
         if not self.header.isAcceptable():
             return False
-        if self.comeFrom == 'OBS' and not self.observedTime:
+        if self.comeFrom == 'OBS' and not self.accepted('observedTime'):
             return False
         if self.hasForecast:
             return bool(self.hazard() and self.flightLevel() and self.forecast())
@@ -177,42 +197,43 @@ class SigmetGeneralState(SigmetState):
         self.phenomenon = ''
 
 
+@dataclass
 class SigmetTyphoonState(SigmetState):
-
-    def __init__(self, unit, header, length):
-        super().__init__(unit, header)
-        self.length = length
-        self.phenomenon = ''
-        self.name = ''
-        self.currentLatitude = ''
-        self.currentLongitude = ''
-        self.forecastLatitude = ''
-        self.forecastLongitude = ''
-        self.radius = ''
-        self.top = ''
-        self.mode = 'polygon'
+    length: str = 'KM'
+    phenomenon: str = ''
+    name: str = ''
+    currentLatitude: str = ''
+    currentLongitude: str = ''
+    forecastLatitude: str = ''
+    forecastLongitude: str = ''
+    radius: str = ''
+    top: str = ''
 
     def hazard(self):
         items = [self.phenomenon, self.name]
         return ' '.join(filter(None, items))
 
     def flightLevel(self):
-        return 'TOP FL{}'.format(self.top) if self.top else ''
+        top = self.accepted('top')
+        return 'TOP FL{}'.format(top) if top else ''
 
     def forecastPosition(self):
-        if not (self.forecastTime and self.forecastLatitude and self.forecastLongitude):
+        forecastTime = self.accepted('forecastTime')
+        forecastLatitude = self.accepted('forecastLatitude')
+        forecastLongitude = self.accepted('forecastLongitude')
+        if not (forecastTime and forecastLatitude and forecastLongitude):
             return None
 
         return 'FCST AT {}Z TC CENTRE PSN {} {}'.format(
-            self.forecastTime, self.forecastLatitude, self.forecastLongitude,
+            forecastTime, forecastLatitude, forecastLongitude,
         )
 
     def composeMessage(self, fir, locations):
         hazard = self.hazard()
         observation = self.observation()
         position = 'PSN {latitude} {Longitude} CB {observation}'.format(
-            latitude=self.currentLatitude,
-            Longitude=self.currentLongitude,
+            latitude=self.accepted('currentLatitude'),
+            Longitude=self.accepted('currentLongitude'),
             observation=observation,
         )
         flightLevel = self.flightLevel()
@@ -221,8 +242,9 @@ class SigmetTyphoonState(SigmetState):
         forecastPosition = self.forecastPosition()
 
         if self.mode == 'circle':
+            radius = self.accepted('radius')
             location = 'WI {radius}{unit} OF TC CENTRE'.format(
-                radius=int(self.radius) if self.radius else '',
+                radius=int(radius) if radius else '',
                 unit=self.length,
             )
         else:
@@ -241,34 +263,41 @@ class SigmetTyphoonState(SigmetState):
     def isAcceptable(self):
         if not self.header.isAcceptable():
             return False
-        if self.comeFrom == 'OBS' and not self.observedTime:
+        if self.comeFrom == 'OBS' and not self.accepted('observedTime'):
             return False
-        if not (self.phenomenon and self.name and self.currentLatitude
-                and self.currentLongitude and self.top):
+        if not (self.phenomenon and self.name and self.accepted('currentLatitude')
+                and self.accepted('currentLongitude') and self.accepted('top')):
             return False
-        if self.mode == 'circle' and not self.radius:
+        if self.mode == 'circle' and not self.accepted('radius'):
             return False
         if self.hasForecast:
-            return bool(self.forecastTime and self.forecastLatitude and self.forecastLongitude)
+            return bool(self.accepted('forecastTime')
+                        and self.accepted('forecastLatitude')
+                        and self.accepted('forecastLongitude'))
         return bool(self.movement())
 
     def calcForecastPosition(self):
-        if not (self.currentLatitude and self.currentLongitude
-                and self.speed and self.forecastTime):
+        currentLatitude = self.accepted('currentLatitude')
+        currentLongitude = self.accepted('currentLongitude')
+        speed = self.accepted('speed')
+        forecastTime = self.accepted('forecastTime')
+        observedTime = self.accepted('observedTime')
+        beginningTime = self.header.beginningTime[2:] if self.isFieldAcceptable('beginningTime', self.header.beginningTime) else ''
+
+        if not (currentLatitude and currentLongitude and speed and forecastTime):
             return None
 
-        if not (self.observedTime or self.header.beginningTime):
+        if not (observedTime or beginningTime):
             return None
 
         if self.direction == 'STNR':
             return None
 
-        beginningTime = self.header.beginningTime[2:] if self.header.beginningTime else ''
-        time = parseTime(self.forecastTime) - parseTime(self.observedTime or beginningTime)
+        time = parseTime(forecastTime) - parseTime(observedTime or beginningTime)
         degree = directionDegrees(self.direction)
 
-        return calcPosition(self.currentLatitude, self.currentLongitude,
-                           self.speed, time.seconds, degree)
+        return calcPosition(currentLatitude, currentLongitude,
+                           speed, time.seconds, degree)
 
     def clear(self):
         super().clear()
@@ -280,18 +309,15 @@ class SigmetTyphoonState(SigmetState):
         self.forecastLongitude = ''
         self.radius = ''
         self.top = ''
-        self.mode = 'polygon'
 
 
+@dataclass
 class SigmetAshState(SigmetState):
-
-    def __init__(self, unit, header):
-        super().__init__(unit, header)
-        self.phenomenon = ''
-        self.name = ''
-        self.currentLatitude = ''
-        self.currentLongitude = ''
-        self.isEruption = True
+    phenomenon: str = ''
+    name: str = ''
+    currentLatitude: str = ''
+    currentLongitude: str = ''
+    isEruption: bool = True
 
     def hazard(self):
         items = ['VA', self.phenomenon]
@@ -308,8 +334,8 @@ class SigmetAshState(SigmetState):
 
         if self.isEruption:
             position = 'PSN {latitude} {Longitude} VA CLD {observation}'.format(
-                latitude=self.currentLatitude,
-                Longitude=self.currentLongitude,
+                latitude=self.accepted('currentLatitude'),
+                Longitude=self.accepted('currentLongitude'),
                 observation=observation,
             )
         else:
@@ -328,9 +354,9 @@ class SigmetAshState(SigmetState):
     def isAcceptable(self):
         if not self.header.isAcceptable():
             return False
-        if self.comeFrom == 'OBS' and not self.observedTime:
+        if self.comeFrom == 'OBS' and not self.accepted('observedTime'):
             return False
-        if self.isEruption and not (self.currentLatitude and self.currentLongitude):
+        if self.isEruption and not (self.accepted('currentLatitude') and self.accepted('currentLongitude')):
             return False
         if self.hasForecast:
             return bool(self.flightLevel() and self.forecast())
@@ -345,20 +371,30 @@ class SigmetAshState(SigmetState):
         self.isEruption = True
 
 
+@dataclass
 class SigmetCancelState(MessageState):
+    header: SigmetHeaderState
+    durations: object = None
+    cancelIndex: object = None
+    cancelSequence: str = ''
+    cancelBeginningTime: str = ''
+    cancelEndingTime: str = ''
+    schema: object = field(default=None, repr=False, compare=False)
 
-    def __init__(self, header):
-        super().__init__(header)
-        self.cancelSequence = ''
-        self.cancelBeginningTime = ''
-        self.cancelEndingTime = ''
+    def accepted(self, name):
+        value = getattr(self, name)
+        if name == 'cancelSequence':
+            value = value.strip()
+        if self.schema is None:
+            return value
+        return value if self.schema.isAcceptable(name, value, self) else ''
 
     def composeMessage(self, fir):
         cancel = 'CNL {} {} {}/{}'.format(
             self.header.sign,
-            self.cancelSequence,
-            self.cancelBeginningTime,
-            self.cancelEndingTime,
+            self.accepted('cancelSequence'),
+            self.accepted('cancelBeginningTime'),
+            self.accepted('cancelEndingTime'),
         )
         items = [fir, cancel]
         content = ' '.join(filter(None, items))
@@ -366,28 +402,40 @@ class SigmetCancelState(MessageState):
 
     def isAcceptable(self):
         return (self.header.isAcceptable()
-                and bool(self.cancelSequence and self.cancelBeginningTime and self.cancelEndingTime))
+                and bool(self.accepted('cancelSequence')
+                         and self.accepted('cancelBeginningTime')
+                         and self.accepted('cancelEndingTime')))
 
     def clear(self):
         super().clear()
+        self.cancelIndex = None
         self.cancelSequence = ''
         self.cancelBeginningTime = ''
         self.cancelEndingTime = ''
 
 
+@dataclass
 class SigmetCustomState(MessageState):
+    header: SigmetHeaderState
+    durations: object = None
+    text: str = ''
+    schema: object = field(default=None, repr=False, compare=False)
 
-    def __init__(self, header):
-        super().__init__(header)
-        self.text = ''
+    def accepted(self, name):
+        value = getattr(self, name)
+        if name == 'text':
+            return value.strip()
+        if self.schema is None:
+            return value
+        return value if self.schema.isAcceptable(name, value, self) else ''
 
     def composeMessage(self, fir):
-        items = [fir, self.text]
+        items = [fir, self.accepted('text')]
         content = ' '.join(filter(None, items))
         return composeBody(self.header.compose(), content)
 
     def isAcceptable(self):
-        return self.header.isAcceptable() and bool(self.text)
+        return self.header.isAcceptable() and bool(self.accepted('text'))
 
     def clear(self):
         super().clear()

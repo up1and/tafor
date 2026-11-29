@@ -1,4 +1,5 @@
 import ast
+import dataclasses
 import datetime
 import pathlib
 
@@ -12,29 +13,44 @@ from tafor.core.taf.rules import (
     trendRules,
 )
 from tafor.core.taf.spec import SpecFT24
+from tafor.core.taf.states import SegmentState, TrendState
 from tafor.core.utils.time import parsePeriod
 
 
-def _baseRaw(**overrides):
-    raw = {
-        'wind': '24008',
-        'gust': '15',
-        'vis': '9999',
-        'weather': 'RA',
-        'weatherWithIntensity': '-SHRA',
-        'cloud1': 'SCT020',
-        'cloud2': 'BKN030',
-        'cloud3': 'OVC040',
-        'cb': 'BKN025',
-        'isCavok': False,
-        'isNsc': False,
-    }
-    raw.update(overrides)
-    return raw
+def _baseState(**overrides):
+    state = SegmentState(
+        'MPS',
+        wind='24008',
+        gust='15',
+        visibility='9999',
+        weather='RA',
+        weatherWithIntensity='-SHRA',
+        cloud1='SCT020',
+        cloud2='BKN030',
+        cloud3='OVC040',
+        cb='BKN025',
+        isCavok=False,
+        isNsc=False,
+    )
+    for key, value in overrides.items():
+        setattr(state, key, value)
+    return state
 
 
-def _trendRaw(**overrides):
-    raw = _baseRaw(
+def _trendState(**overrides):
+    state = TrendState(
+        'MPS',
+        wind='24008',
+        gust='15',
+        visibility='9999',
+        weather='RA',
+        weatherWithIntensity='-SHRA',
+        cloud1='SCT020',
+        cloud2='BKN030',
+        cloud3='OVC040',
+        cb='BKN025',
+        isCavok=False,
+        isNsc=False,
         isNosig=False,
         indicator='BECMG',
         atChecked=False,
@@ -42,8 +58,9 @@ def _trendRaw(**overrides):
         tlChecked=False,
         period='',
     )
-    raw.update(overrides)
-    return raw
+    for key, value in overrides.items():
+        setattr(state, key, value)
+    return state
 
 
 class TestPureModule:
@@ -65,55 +82,55 @@ class TestPureModule:
 class TestSegmentRules:
 
     def test_cavok_clears_nsc_and_weather_group(self):
-        previous = _baseRaw(isNsc=True)
-        raw = _baseRaw(isCavok=True, isNsc=True)
+        previous = _baseState(isNsc=True)
+        state = _baseState(isCavok=True, isNsc=True)
 
-        segmentRules(raw, previous, {'isCavok'}, 'user')
+        segmentRules(state, previous, {'isCavok'}, 'user')
 
-        assert raw['isCavok'] is True
-        assert raw['isNsc'] is False
-        for key in ('vis', 'weather', 'weatherWithIntensity', 'cloud1', 'cloud2', 'cloud3', 'cb'):
-            assert raw[key] == ''
+        assert state.isCavok is True
+        assert state.isNsc is False
+        for key in ('visibility', 'weather', 'weatherWithIntensity', 'cloud1', 'cloud2', 'cloud3', 'cb'):
+            assert getattr(state, key) == ''
 
     def test_nsc_clears_cavok_and_clouds_only(self):
-        previous = _baseRaw(isCavok=True)
-        raw = _baseRaw(isCavok=True, isNsc=True)
+        previous = _baseState(isCavok=True)
+        state = _baseState(isCavok=True, isNsc=True)
 
-        segmentRules(raw, previous, {'isNsc'}, 'user')
+        segmentRules(state, previous, {'isNsc'}, 'user')
 
-        assert raw['isCavok'] is False
-        assert raw['isNsc'] is True
-        assert raw['vis'] == '9999'
-        assert raw['weather'] == 'RA'
+        assert state.isCavok is False
+        assert state.isNsc is True
+        assert state.visibility == '9999'
+        assert state.weather == 'RA'
         for key in ('cloud1', 'cloud2', 'cloud3', 'cb'):
-            assert raw[key] == ''
+            assert getattr(state, key) == ''
 
     def test_calm_wind_clears_gust(self):
-        previous = _baseRaw()
-        raw = _baseRaw(wind='00000', gust='15')
+        previous = _baseState()
+        state = _baseState(wind='00000', gust='15')
 
-        segmentRules(raw, previous, {'wind'}, 'user')
+        segmentRules(state, previous, {'wind'}, 'user')
 
-        assert raw['gust'] == ''
+        assert state.gust == ''
 
     def test_nsw_clears_weather_with_intensity(self):
-        previous = _baseRaw()
-        raw = _baseRaw(weather='nsw', weatherWithIntensity='-SHRA')
+        previous = _baseState()
+        state = _baseState(weather='nsw', weatherWithIntensity='-SHRA')
 
-        segmentRules(raw, previous, {'weather'}, 'user')
+        segmentRules(state, previous, {'weather'}, 'user')
 
-        assert raw['weatherWithIntensity'] == ''
+        assert state.weatherWithIntensity == ''
 
     def test_vertical_visibility_clears_upper_clouds(self):
-        previous = _baseRaw()
-        raw = _baseRaw(cloud1='VV005')
+        previous = _baseState()
+        state = _baseState(cloud1='VV005')
 
-        segmentRules(raw, previous, {'cloud1'}, 'user')
+        segmentRules(state, previous, {'cloud1'}, 'user')
 
-        assert raw['cloud1'] == 'VV005'
-        assert raw['cloud2'] == ''
-        assert raw['cloud3'] == ''
-        assert raw['cb'] == ''
+        assert state.cloud1 == 'VV005'
+        assert state.cloud2 == ''
+        assert state.cloud3 == ''
+        assert state.cb == ''
 
 
 class TestTrendRules:
@@ -128,49 +145,49 @@ class TestTrendRules:
         assert formatTrendPeriod('2400', fmChecked=True, tlChecked=True) == '2400'
 
     def test_tempo_clears_at_and_resets_period(self):
-        previous = _trendRaw(indicator='BECMG', atChecked=True, period='0915')
-        raw = _trendRaw(indicator='TEMPO', atChecked=True, period='0915')
+        previous = _trendState(indicator='BECMG', atChecked=True, period='0915')
+        state = _trendState(indicator='TEMPO', atChecked=True, period='0915')
 
-        trendRules(raw, previous, {'indicator'}, 'user')
+        trendRules(state, previous, {'indicator'}, 'user')
 
-        assert raw['atChecked'] is False
-        assert raw['period'] == ''
+        assert state.atChecked is False
+        assert state.period == ''
 
     def test_at_and_fm_tl_mutual_exclusion(self):
-        previous = _trendRaw(fmChecked=True, tlChecked=True, period='0915/1015')
-        raw = _trendRaw(atChecked=True, fmChecked=True, tlChecked=True, period='0915/1015')
+        previous = _trendState(fmChecked=True, tlChecked=True, period='0915/1015')
+        state = _trendState(atChecked=True, fmChecked=True, tlChecked=True, period='0915/1015')
 
-        trendRules(raw, previous, {'atChecked'}, 'user')
+        trendRules(state, previous, {'atChecked'}, 'user')
 
-        assert raw['atChecked'] is True
-        assert raw['fmChecked'] is False
-        assert raw['tlChecked'] is False
-        assert raw['period'] == ''
+        assert state.atChecked is True
+        assert state.fmChecked is False
+        assert state.tlChecked is False
+        assert state.period == ''
 
-        previous = _trendRaw(atChecked=True, period='0915')
-        raw = _trendRaw(atChecked=True, fmChecked=True, period='0915')
+        previous = _trendState(atChecked=True, period='0915')
+        state = _trendState(atChecked=True, fmChecked=True, period='0915')
 
-        trendRules(raw, previous, {'fmChecked'}, 'user')
+        trendRules(state, previous, {'fmChecked'}, 'user')
 
-        assert raw['atChecked'] is False
-        assert raw['fmChecked'] is True
-        assert raw['period'] == ''
+        assert state.atChecked is False
+        assert state.fmChecked is True
+        assert state.period == ''
 
     def test_collect_same_snapshot_keeps_period(self):
-        raw = _trendRaw(fmChecked=True, tlChecked=True, period='0915/1015')
-        previous = dict(raw)
+        state = _trendState(fmChecked=True, tlChecked=True, period='0915/1015')
+        previous = dataclasses.replace(state)
 
-        trendRules(raw, previous, set(raw.keys()), 'collect')
+        trendRules(state, previous, {f.name for f in dataclasses.fields(state)}, 'collect')
 
-        assert raw['period'] == '0915/1015'
+        assert state.period == '0915/1015'
 
     def test_user_typing_fm_tl_period_inserts_separator(self):
-        previous = _trendRaw(fmChecked=True, tlChecked=True, period='091')
-        raw = _trendRaw(fmChecked=True, tlChecked=True, period='0915')
+        previous = _trendState(fmChecked=True, tlChecked=True, period='091')
+        state = _trendState(fmChecked=True, tlChecked=True, period='0915')
 
-        trendRules(raw, previous, {'period'}, 'user')
+        trendRules(state, previous, {'period'}, 'user')
 
-        assert raw['period'] == '0915/'
+        assert state.period == '0915/'
 
 
 class TestGroupPeriodRules:

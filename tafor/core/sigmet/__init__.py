@@ -39,4 +39,4 @@ from tafor.core.sigmet.states import (
     SigmetHeaderState,
     SigmetTyphoonState,
 )
-from tafor.core.sigmet.validator import SigmetFormValidator
+from tafor.core.sigmet.validator import SigmetFieldSchema, SigmetFormValidator

@@ -17,7 +17,7 @@ def primary(durations, period='1009/1018'):
 
 
 def group(durations, period='1012/1016', indicator='TEMPO'):
-    state = GroupState('MPS', indicator)
+    state = GroupState('MPS', indicator=indicator)
     state.period = period
     state.durations = durations
     return state

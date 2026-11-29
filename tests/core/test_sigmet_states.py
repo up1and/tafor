@@ -19,6 +19,7 @@ from tafor.core.sigmet.states import (
     SigmetHeaderState,
     SigmetTyphoonState,
 )
+from tafor.core.sigmet.validator import SigmetFieldSchema
 
 FIR = 'ZJSA'
 HEADER_LINE = 'ZJSA SIGMET 2 VALID 100930/101430 ZJHK-'
@@ -55,7 +56,7 @@ def general(**fields):
 
 
 def typhoon(length='KM', **fields):
-    state = SigmetTyphoonState('KMH', header(), length)
+    state = SigmetTyphoonState('KMH', header(), length=length)
     state.phenomenon = 'TC'
     state.name = 'SALLY'
     state.currentLatitude = 'N1800'
@@ -443,3 +444,100 @@ class TestSigmetCustomState:
         state.clear()
         assert state.text == ''
         assert state.header.sequence == '2'   # the header is the draft's, not the body's
+
+
+class TestSigmetFieldSchema:
+
+    def test_partial_inputs_stay_on_state_while_excluded_from_composed_output(self):
+        schema = SigmetFieldSchema()
+        state = SigmetGeneralState(
+            'KMH',
+            header(),
+            description='SEV',
+            phenomenon='TS',
+            comeFrom='OBS',
+            observedTime='10',
+            flightLevelFormat='TOP',
+            flightLevelTop='50',
+            direction='NE',
+            speed='0',
+            intensityChange='NC',
+            schema=schema,
+        )
+
+        assert state.observedTime == '10'
+        assert state.accepted('observedTime') == ''
+        assert state.accepted('flightLevelTop') == ''
+        assert state.accepted('speed') == ''
+        assert state.observation() == ''
+        assert state.flightLevel() == ''
+        assert state.movement() is None
+        assert state.isAcceptable() is False
+
+        state.observedTime = '1008'
+        state.flightLevelTop = '120'
+        state.speed = '25'
+        assert state.observation() == 'OBS AT 1008Z'
+        assert state.flightLevel() == 'TOP FL120'
+        assert state.movement() == 'MOV NE 25KMH'
+        assert state.isAcceptable() is True
+
+    def test_typhoon_schema_filters_partial_coordinates_top_and_radius(self):
+        schema = SigmetFieldSchema()
+        state = SigmetTyphoonState(
+            'KMH',
+            header(),
+            length='KM',
+            phenomenon='TC',
+            name='YAGI',
+            currentLatitude='N2',
+            currentLongitude='E11500',
+            top='99',
+            mode='circle',
+            radius='0',
+            comeFrom='OBS',
+            observedTime='0800',
+            direction='W',
+            speed='20',
+            schema=schema,
+        )
+
+        assert state.accepted('currentLatitude') == ''
+        assert state.accepted('top') == ''
+        assert state.accepted('radius') == ''
+        assert state.isAcceptable() is False
+
+        state.currentLatitude = 'N2000'
+        state.top = '420'
+        state.radius = '200'
+        assert state.isAcceptable() is True
+        assert 'WI 200KM OF TC CENTRE' in state.composeMessage(FIR, {})
+
+    def test_cancel_and_custom_schema_strip_without_mutating_raw_input(self):
+        schema = SigmetFieldSchema()
+        cancelState = SigmetCancelState(
+            header(),
+            cancelSequence=' 2 ',
+            cancelBeginningTime='100930',
+            cancelEndingTime='101430',
+            schema=schema,
+        )
+        assert cancelState.cancelSequence == ' 2 '
+        assert cancelState.accepted('cancelSequence') == '2'
+        assert cancelState.isAcceptable() is True
+        assert 'CNL SIGMET 2 100930/101430=' in cancelState.composeMessage(FIR)
+
+        customState = SigmetCustomState(header(), text='  TS OBS  ', schema=schema)
+        assert customState.text == '  TS OBS  '
+        assert customState.accepted('text') == 'TS OBS'
+        assert customState.isAcceptable() is True
+        assert 'ZJSA TS OBS=' in customState.composeMessage(FIR)
+
+    def test_snapshot_isolates_shared_header(self):
+        sharedHeader = header()
+        state = SigmetGeneralState('KMH', sharedHeader, schema=SigmetFieldSchema())
+        snap = state.snapshot()
+
+        state.header.beginningTime = '101000'
+        assert snap.header.beginningTime == '100930'
+        assert snap.header is not sharedHeader

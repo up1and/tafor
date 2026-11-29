@@ -1,6 +1,89 @@
 import datetime
+import re
 
+from tafor.core.parsers.base import Pattern
 from tafor.core.utils.time import isOverlap, parseDayHour, parseTime, utcnow
+
+
+class TemperatureFieldSchema:
+    """Syntax acceptability schema for temperature group fields."""
+
+    def __init__(self):
+        self.patterns = {
+            'value': re.compile(Pattern.temperature, re.IGNORECASE),
+            'time': re.compile(Pattern.dayHour),
+        }
+
+    def isAcceptable(self, field, value, state=None):
+        if not value:
+            return False
+        pattern = self.patterns.get(field)
+        if pattern is None:
+            return True
+        return pattern.fullmatch(value) is not None
+
+
+class SegmentFieldSchema:
+    """Syntax acceptability schema for TAF/Trend segment fields."""
+
+    def __init__(self, weathers=(), intensityWeathers=(), indicator=''):
+        if indicator == 'PRIMARY':
+            weathers = [w for w in weathers if w != 'NSW']
+
+        self.patterns = {
+            'wind': re.compile(Pattern.wind, re.IGNORECASE),
+            'gust': re.compile(Pattern.gust, re.IGNORECASE),
+            'visibility': re.compile(Pattern.vis),
+            'cloud1': re.compile(f'({Pattern.cloud})|({Pattern.vv})', re.IGNORECASE),
+            'cloud2': re.compile(Pattern.cloud, re.IGNORECASE),
+            'cloud3': re.compile(Pattern.cloud, re.IGNORECASE),
+            'cb': re.compile(Pattern.cloud, re.IGNORECASE),
+            'weather': re.compile('|'.join(weathers), re.IGNORECASE) if weathers else None,
+            'weatherWithIntensity': (
+                re.compile(f'[-+]?({"|".join(intensityWeathers)})', re.IGNORECASE)
+                if intensityWeathers else None
+            ),
+            'date': re.compile(Pattern.date),
+        }
+        self.sequencePatterns = {
+            'aaa': re.compile(Pattern.aaa, re.IGNORECASE),
+            'ccc': re.compile(Pattern.ccc, re.IGNORECASE),
+        }
+        self.periodPatterns = {
+            'period': re.compile(Pattern.period),
+            'fmPeriod': re.compile(Pattern.fmPeriod),
+            'trendPeriod': re.compile(Pattern.trendPeriod),
+            'trendFmTlPeriod': re.compile(Pattern.trendFmTlPeriod),
+        }
+
+    def isAcceptable(self, field, value, state=None):
+        if not value:
+            return False
+
+        if field == 'sequence':
+            modifier = getattr(state, 'modifier', None)
+            if state is not None and modifier is None:
+                return False
+            pattern = self.sequencePatterns['ccc' if modifier == 'COR' else 'aaa']
+            return pattern.fullmatch(value) is not None
+
+        if field == 'period':
+            if state is not None and hasattr(state, 'fmChecked'):
+                key = 'trendFmTlPeriod' if (state.fmChecked and state.tlChecked) else 'trendPeriod'
+                return self.periodPatterns[key].fullmatch(value) is not None
+            if getattr(state, 'indicator', '') == 'FM':
+                return self.periodPatterns['fmPeriod'].fullmatch(value) is not None
+            if state is not None and hasattr(state, 'indicator'):
+                return self.periodPatterns['period'].fullmatch(value) is not None
+            return bool(value)
+
+        if field in self.patterns:
+            pattern = self.patterns[field]
+            if pattern is None:
+                return False
+            return pattern.fullmatch(value) is not None
+
+        return True
 
 def parseTemperature(value):
     return -int(value[1:]) if 'M' in value else int(value)
@@ -58,8 +141,8 @@ class TafFormValidator:
 
     @staticmethod
     def checkWeather(state):
-        weather = state.weather
-        weatherWithIntensity = state.weatherWithIntensity
+        weather = state.accepted('weather')
+        weatherWithIntensity = state.accepted('weatherWithIntensity')
         if not weather or not weatherWithIntensity:
             return None
 
@@ -70,8 +153,8 @@ class TafFormValidator:
 
     @staticmethod
     def checkGust(state):
-        wind = state.wind
-        gust = state.gust
+        wind = state.accepted('wind')
+        gust = state.accepted('gust')
         # A gust of P49 is left unchecked; that is the long-standing
         # behaviour and the parse below would otherwise read it as 50.
         if not wind or not gust or gust == 'P49':
@@ -193,21 +276,23 @@ class TafFormValidator:
         - two temperatures of the *same* mode never share a day -- FT30 is
           TX TN TX, and its two TX have to fall on different days
         """
-        if not tempState.time:
+        timeText = tempState.accepted('time')
+        if not timeText:
             return None
 
         if durations is None or durations[0] is None:
             return TafFormValidator.TEMP_TIME_INVALID
 
-        time = parseTemperatureTime(tempState.time, durations)
+        time = parseTemperatureTime(timeText, durations)
         if time is None or not durations[0] <= time <= durations[1]:
             return TafFormValidator.TEMP_TIME_INVALID
 
         for other in temperatures:
-            if other is tempState or not other.time:
+            otherTimeText = other.accepted('time')
+            if other is tempState or not otherTimeText:
                 continue
 
-            otherTime = parseTemperatureTime(other.time, durations)
+            otherTime = parseTemperatureTime(otherTimeText, durations)
             if otherTime is None:
                 continue
 
@@ -224,15 +309,16 @@ class TafFormValidator:
         """The value has to clear the others: a max above the lowest of them, a
         min below the highest.
         """
-        if not tempState.value:
+        valueText = tempState.accepted('value')
+        if not valueText:
             return None
 
-        others = [parseTemperature(t.value) for t in temperatures
-                  if t is not tempState and t.value]
+        others = [parseTemperature(t.accepted('value')) for t in temperatures
+                  if t is not tempState and t.accepted('value')]
         if not others:
             return None
 
-        temperature = parseTemperature(tempState.value)
+        temperature = parseTemperature(valueText)
         if tempState.mode == 'max':
             if temperature <= min(others):
                 return TafFormValidator.TEMP_MAX_LESS_MIN

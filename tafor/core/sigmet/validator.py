@@ -1,6 +1,55 @@
 import datetime
+import re
 
+from tafor.core.parsers.base import Pattern
 from tafor.core.utils.time import utcnow
+
+
+class SigmetFieldSchema:
+    """Syntax acceptability schema for SIGMET/AIRMET editor fields."""
+
+    def __init__(self, speedRange=(1, 99), baseRange=(1, 999), topRange=(100, 999)):
+        self.patterns = {
+            'beginningTime': re.compile(Pattern.date),
+            'endingTime': re.compile(Pattern.date),
+            'cancelBeginningTime': re.compile(Pattern.date),
+            'cancelEndingTime': re.compile(Pattern.date),
+            'sequence': re.compile(Pattern.sequence, re.IGNORECASE),
+            'cancelSequence': re.compile(Pattern.sequence, re.IGNORECASE),
+            'observedTime': re.compile(Pattern.time),
+            'forecastTime': re.compile(Pattern.time),
+            'currentLatitude': re.compile(Pattern.latitude, re.IGNORECASE),
+            'forecastLatitude': re.compile(Pattern.latitude, re.IGNORECASE),
+            'currentLongitude': re.compile(Pattern.longitude, re.IGNORECASE),
+            'forecastLongitude': re.compile(Pattern.longitude, re.IGNORECASE),
+        }
+        self.ranges = {
+            'speed': speedRange,
+            'flightLevelBase': baseRange,
+            'flightLevelTop': topRange,
+            'top': (100, 999),
+            'radius': (1, 999),
+        }
+
+    def isAcceptable(self, field, value, state=None):
+        if not value:
+            return False
+
+        if field == 'cancelSequence':
+            value = value.strip()
+            if not value:
+                return False
+
+        if field in self.patterns:
+            return self.patterns[field].fullmatch(value) is not None
+
+        if field in self.ranges:
+            if not value.isdigit():
+                return False
+            lo, hi = self.ranges[field]
+            return lo <= int(value) <= hi
+
+        return True
 
 
 class SigmetFormValidator:

@@ -6,16 +6,15 @@ from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageB
 
 from tafor.core.parsers.base import Pattern
 from tafor.core.taf import (
-    GroupState, PrimaryState, SegmentState, TemperatureState, TrendState,
-    TafFormValidator, TrendFormValidator, formatTrendPeriod, groupPeriodRules,
-    normalizeTemperatureTime, segmentRules, trendRules,
+    GroupState, PrimaryState, SegmentFieldSchema, SegmentState, TemperatureFieldSchema,
+    TemperatureState, TrendState, TafFormValidator, TrendFormValidator, formatTrendPeriod,
+    groupPeriodRules, normalizeTemperatureTime, segmentRules, trendRules,
 )
 from tafor.core.utils.time import parseDayHour, parsePeriod, parseTime, utcnow
 from tafor.core.utils.common import iconPath
 from tafor.ui.fonts import fixedFont
 from tafor.ui.forms.base import (
     coloredText,
-    isAcceptable,
     setChecked,
     setComboText,
     setLineText,
@@ -76,47 +75,39 @@ class BaseSegment(QWidget):
         self.indicator = name
         # Initialize specific state based on the type of widget
         unit = self.conf.units.tafSpeed
+        self.schema = SegmentFieldSchema(
+            weathers=self.conf.weatherList,
+            intensityWeathers=self.conf.weatherWithIntensityList,
+            indicator=self.indicator,
+        )
         if self.indicator == 'PRIMARY':
-            self.state = PrimaryState(icao=self.conf.airport, unit=unit, spec=self.context.taf.spec)
+            self.state = PrimaryState(
+                icao=self.conf.airport,
+                unit=unit,
+                spec=self.context.taf.spec,
+                schema=self.schema,
+            )
         elif self.indicator in ['TEMPO', 'BECMG', 'FM']:
-            self.state = GroupState(indicator=self.indicator, unit=unit)
+            self.state = GroupState(indicator=self.indicator, unit=unit, schema=self.schema)
         elif self.indicator == 'TREND':
-            self.state = TrendState(unit=unit)
+            self.state = TrendState(unit=unit, schema=self.schema)
         else:
-            self.state = SegmentState(unit=unit)
+            self.state = SegmentState(unit=unit, schema=self.schema)
 
         self.pipeline = FormPipeline(
-            initial=self.fromState(),
-            apply=self.apply,
+            self.state,
             rules=self.rules,
             validator=self.check,
-            render=lambda: self.populate(self.pipeline.raw),
+            render=lambda: self.populate(self.state),
             notify=self.notified.emit,
             changed=self.contentChanged.emit,
         )
 
-    def fromState(self):
-        layers = [cloud for cloud in self.state.clouds if not cloud.endswith('CB')]
-        cb = next((cloud for cloud in self.state.clouds if cloud.endswith('CB')), '')
-        return {
-            'wind': self.state.wind,
-            'gust': self.state.gust,
-            'vis': self.state.visibility,
-            'weather': self.state.weather,
-            'weatherWithIntensity': self.state.weatherWithIntensity,
-            'cloud1': layers[0] if len(layers) > 0 else '',
-            'cloud2': layers[1] if len(layers) > 1 else '',
-            'cloud3': layers[2] if len(layers) > 2 else '',
-            'cb': cb[:-2] if cb else '',
-            'isCavok': self.state.isCavok,
-            'isNsc': self.state.isNsc,
-        }
-
-    def fromWidgets(self):
-        raw = {
+    def values(self):
+        values = {
             'wind': self.wind.text(),
             'gust': self.gust.text(),
-            'vis': self.vis.text(),
+            'visibility': self.vis.text(),
             'weather': self.weather.currentText(),
             'weatherWithIntensity': self.weatherWithIntensity.currentText(),
             'cloud1': self.cloud1.text(),
@@ -125,48 +116,18 @@ class BaseSegment(QWidget):
             'cb': self.cb.text(),
         }
         if hasattr(self, 'cavok'):
-            raw['isCavok'] = self.cavok.isChecked()
-            raw['isNsc'] = self.nsc.isChecked()
+            values['isCavok'] = self.cavok.isChecked()
+            values['isNsc'] = self.nsc.isChecked()
         else:
-            raw['isCavok'] = False
-            raw['isNsc'] = False
-        return raw
-
-    def apply(self, raw):
-        self.state.wind = raw.get('wind', '') if isAcceptable(self.wind, raw.get('wind', '')) else ''
-        self.state.gust = raw.get('gust', '') if isAcceptable(self.gust, raw.get('gust', '')) else ''
-        self.state.visibility = raw.get('vis', '') if isAcceptable(self.vis, raw.get('vis', '')) else ''
-        self.state.weather = (
-            raw.get('weather', '')
-            if isAcceptable(self.weather, raw.get('weather', ''))
-            else ''
-        )
-        self.state.weatherWithIntensity = (
-            raw.get('weatherWithIntensity', '')
-            if isAcceptable(self.weatherWithIntensity, raw.get('weatherWithIntensity', ''))
-            else ''
-        )
-
-        clouds = []
-        for field, line in (('cloud1', self.cloud1), ('cloud2', self.cloud2), ('cloud3', self.cloud3)):
-            value = raw.get(field, '')
-            if isAcceptable(line, value):
-                clouds.append(value)
-
-        cb = raw.get('cb', '')
-        if isAcceptable(self.cb, cb):
-            clouds.append(cb + 'CB')
-        self.state.clouds = clouds
-
-        if hasattr(self, 'cavok'):
-            self.state.isCavok = bool(raw.get('isCavok'))
-            self.state.isNsc = bool(raw.get('isNsc'))
+            values['isCavok'] = False
+            values['isNsc'] = False
+        return values
 
     def fields(self):
         return [
             (self.wind, 'wind'),
             (self.gust, 'gust'),
-            (self.vis, 'vis'),
+            (self.vis, 'visibility'),
             (self.weather, 'weather'),
             (self.weatherWithIntensity, 'weatherWithIntensity'),
             (self.cloud1, 'cloud1'),
@@ -224,31 +185,31 @@ class BaseSegment(QWidget):
 
     def collect(self):
         """Read the widgets into the state and re-run segment rules."""
-        self.pipeline.sync(self.fromWidgets(), source='collect', derive=True, changed=False)
+        self.pipeline.sync(patch=self.values(), source='collect', derive=True, changed=False)
 
-    def populate(self, raw=None, active=True):
-        """Render ``raw`` (or current state when omitted) back into the widgets."""
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None, active=True):
+        """Render ``state`` (or current state when omitted) back into the widgets."""
+        if state is None:
+            self.pipeline.sync()
             return
 
         hasCavok = hasattr(self, 'cavok')
-        cavok = bool(raw.get('isCavok')) if hasCavok else False
-        nsc = bool(raw.get('isNsc')) if hasCavok else False
-        calm = raw.get('wind', '') == '00000'
-        nsw = raw.get('weather', '').upper() == 'NSW'
-        vv = raw.get('cloud1', '').upper().startswith('V')
+        cavok = bool(state.isCavok) if hasCavok else False
+        nsc = bool(state.isNsc) if hasCavok else False
+        calm = state.wind == '00000'
+        nsw = state.weather.upper() == 'NSW'
+        vv = state.cloud1.upper().startswith('V')
         cloudsActive = active and not cavok and not nsc
 
-        setLineText(self.wind, raw.get('wind', ''))
-        setLineText(self.gust, raw.get('gust', ''))
-        setLineText(self.vis, raw.get('vis', ''))
-        setComboText(self.weather, raw.get('weather', ''))
-        setComboText(self.weatherWithIntensity, raw.get('weatherWithIntensity', ''))
-        setLineText(self.cloud1, raw.get('cloud1', ''))
-        setLineText(self.cloud2, raw.get('cloud2', ''))
-        setLineText(self.cloud3, raw.get('cloud3', ''))
-        setLineText(self.cb, raw.get('cb', ''))
+        setLineText(self.wind, state.wind)
+        setLineText(self.gust, state.gust)
+        setLineText(self.vis, state.visibility)
+        setComboText(self.weather, state.weather)
+        setComboText(self.weatherWithIntensity, state.weatherWithIntensity)
+        setLineText(self.cloud1, state.cloud1)
+        setLineText(self.cloud2, state.cloud2)
+        setLineText(self.cloud3, state.cloud3)
+        setLineText(self.cb, state.cb)
 
         if hasCavok:
             setChecked(self.cavok, cavok)
@@ -319,7 +280,7 @@ class BaseSegment(QWidget):
 
     def check(self, scope):
         if scope == 'gust':
-            if not self.gust.isEnabled() or not self.state.gust:
+            if not self.gust.isEnabled() or not self.state.accepted('gust'):
                 return ({}, [])
             error = TafFormValidator.checkGust(self.state)
             if error:
@@ -333,7 +294,7 @@ class BaseSegment(QWidget):
             return ({}, [])
 
         if scope in ('cloud1', 'cloud2', 'cloud3', 'cb'):
-            value = self.pipeline.value(scope)
+            value = self.state.accepted(scope)
             if not value:
                 return ({}, [])
             error = TafFormValidator.checkCloud(self.state, value)
@@ -356,7 +317,7 @@ class BaseSegment(QWidget):
     def clear(self):
         """Empty the state, then render that emptiness."""
         self.state.clear()
-        self.pipeline.sync(self.fromState(), source='clear', derive=False, changed=True)
+        self.pipeline.sync(source='clear', derive=False, changed=True)
 
 
 class TemperatureGroup(QWidget):
@@ -374,7 +335,7 @@ class TemperatureGroup(QWidget):
 
     def __init__(self, mode='max', canSwitch=False, primary=None, parent=None):
         super().__init__(parent)
-        self.state = TemperatureState(mode)
+        self.state = TemperatureState(mode, schema=TemperatureFieldSchema())
         self.canSwitch = canSwitch
         self.patterns = Pattern()
         self.primary = primary
@@ -382,10 +343,9 @@ class TemperatureGroup(QWidget):
         primary.addTemperature(self.state)
 
         self.pipeline = FormPipeline(
-            initial=self.fromState(),
-            apply=self.apply,
+            self.state,
             validator=self.check,
-            render=lambda: self.populate(self.pipeline.raw),
+            render=lambda: self.populate(self.state),
             notify=self.notified.emit,
             changed=self.contentChanged.emit,
         )
@@ -393,28 +353,7 @@ class TemperatureGroup(QWidget):
         self.setupUi()
         self.setupValidator()
         self.bindSignal()
-        self.populate(self.pipeline.raw)
-
-    def fromState(self):
-        return {
-            'mode': self.state.mode,
-            'value': self.state.value,
-            'time': self.state.time,
-        }
-
-    def fromWidgets(self):
-        return {
-            'mode': self.state.mode,
-            'value': self.temp.text(),
-            'time': self.tempTime.text(),
-        }
-
-    def apply(self, raw):
-        self.state.mode = raw.get('mode', self.state.mode)
-        value = raw.get('value', '')
-        self.state.value = value if isAcceptable(self.temp, value) else ''
-        time = raw.get('time', '')
-        self.state.time = time if isAcceptable(self.tempTime, time) else ''
+        self.populate(self.state)
 
     def setupUi(self):
         layout = QVBoxLayout()
@@ -460,7 +399,12 @@ class TemperatureGroup(QWidget):
             line.editingFinished.connect(lambda f=field, w=line: self.finishText(f, w))
 
     def collect(self):
-        self.pipeline.sync(self.fromWidgets(), source='collect', derive=True, changed=False)
+        self.pipeline.sync(
+            patch={'value': self.temp.text(), 'time': self.tempTime.text()},
+            source='collect',
+            derive=True,
+            changed=False,
+        )
 
     def setupValidator(self):
         temperature = QRegExpValidator(QRegExp(self.patterns.temperature, Qt.CaseInsensitive))
@@ -485,7 +429,8 @@ class TemperatureGroup(QWidget):
 
     def check(self, scope):
         if scope == 'time':
-            if not self.primary.period or not self.state.time:
+            text = self.state.accepted('time')
+            if not self.primary.period or not text:
                 return ({}, [])
 
             error = TafFormValidator.checkTemperatureTime(
@@ -497,18 +442,18 @@ class TemperatureGroup(QWidget):
                 return ({'time': ''}, [_translate(error)])
 
             time = parseDayHour(
-                self.state.time[:2],
-                self.state.time[2:],
+                text[:2],
+                text[2:],
                 self.primary.durations[0],
                 delta='month',
             )
             normalized = normalizeTemperatureTime(time, self.primary.durations)
-            if normalized and normalized != self.pipeline.value('time'):
+            if normalized and normalized != self.state.time:
                 return ({'time': normalized}, [])
             return ({}, [])
 
         if scope == 'value':
-            if not self.state.value:
+            if not self.state.accepted('value'):
                 return ({}, [])
 
             error = TafFormValidator.checkTemperature(
@@ -537,22 +482,22 @@ class TemperatureGroup(QWidget):
 
         return [self.temp, self.tempTime]
 
-    def populate(self, raw=None):
-        """Render ``raw`` (or current state when omitted) back into the widgets."""
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        """Render ``state`` (or current state when omitted) back into the widgets."""
+        if state is None:
+            self.pipeline.sync()
             return
 
-        self.setLabel(raw.get('mode', self.state.mode))
-        setLineText(self.temp, raw.get('value', ''))
-        setLineText(self.tempTime, raw.get('time', ''))
+        self.setLabel(state.mode)
+        setLineText(self.temp, state.value)
+        setLineText(self.tempTime, state.time)
         coloredText(self.temp)
         coloredText(self.tempTime)
 
     def clear(self):
         """Empty the state, then populate it again."""
         self.state.clear()
-        self.pipeline.sync(self.fromState(), source='clear', derive=False, changed=True)
+        self.pipeline.sync(source='clear', derive=False, changed=True)
 
 
 class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
@@ -595,36 +540,15 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         self.bindSignal()
         self.initMessageSpec()
         self.setOrder()
-        self.populate(self.pipeline.raw)
+        self.populate(self.state)
 
-    def fromState(self):
-        raw = super().fromState()
-        raw.update({
-            'date': self.state.date,
-            'period': self.state.period,
-            'sequence': self.state.sequence,
-            'modifier': self.state.modifier,
-        })
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
-        raw.update({
+    def values(self):
+        values = super().values()
+        values.update({
             'date': self.date.text(),
-            'period': self.state.period,
             'sequence': self.sequence.text(),
-            'modifier': self.state.modifier,
         })
-        return raw
-
-    def apply(self, raw):
-        super().apply(raw)
-        date = raw.get('date', '')
-        self.state.date = date if isAcceptable(self.date, date) else ''
-        sequence = raw.get('sequence', '')
-        self.state.sequence = (
-            sequence if (self.state.modifier is not None and isAcceptable(self.sequence, sequence)) else ''
-        )
+        return values
 
     def setHeader(self, period, modifier, sequence):
         self.setSequenceValidator(modifier)
@@ -651,21 +575,21 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
             if radio.isChecked():
                 return modifier
 
-    def populate(self, raw=None):
-        """Draw the whole header from the draft or render ``raw`` into widgets."""
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        """Draw the whole header from the draft or render ``state`` into widgets."""
+        if state is None:
+            self.pipeline.sync()
             for t in self.temperatures:
                 t.populate()
             return
 
-        super().populate(raw)
-        modifier = raw.get('modifier')
+        super().populate(state)
+        modifier = state.modifier
         self.setSequenceValidator(modifier)
         self.setGroupCheckboxes(modifier != 'CNL')
-        setLineText(self.date, raw.get('date', ''))
-        setLineText(self.period, raw.get('period', ''))
-        setLineText(self.sequence, raw.get('sequence', ''))
+        setLineText(self.date, state.date)
+        setLineText(self.period, state.period)
+        setLineText(self.sequence, state.sequence)
         radios = {'AMD': self.amd, 'COR': self.cor, 'CNL': self.cnl}
         setChecked(radios.get(modifier, self.normal), True)
         coloredText(self.date)
@@ -792,38 +716,29 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
         self.name.setFont(fixedFont())
         self.setupValidator()
         self.bindSignal()
-        self.populate(self.pipeline.raw)
+        self.populate(self.state)
 
-    def rules(self, raw, previous, changed, source):
-        segmentRules(raw, previous, changed, source)
+    def rules(self, state, previous, changed, source):
+        segmentRules(state, previous, changed, source)
         if source == 'user' and 'period' in changed:
             primaryDurations = self.primary.durations if self.primary.period else None
-            raw['period'] = groupPeriodRules(
-                raw.get('period', ''),
-                previous.get('period', ''),
-                window=self.state.durations,
+            state.period = groupPeriodRules(
+                state.period,
+                previous.period,
+                window=self.durations(state.period),
                 primaryDurations=primaryDurations,
                 indicator=self.indicator,
                 spec=self.context.taf.spec,
                 autoComplete=self.conf.autoCompletionGroupTime,
                 parseWindow=self.durations,
             )
+        if 'period' in changed or source == 'collect':
+            state.durations = self.durations(state.period)
 
-    def fromState(self):
-        raw = super().fromState()
-        raw['period'] = self.state.period
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
-        raw['period'] = self.period.text()
-        return raw
-
-    def apply(self, raw):
-        super().apply(raw)
-        period = raw.get('period', '')
-        self.state.period = period
-        self.state.durations = self.durations(period)
+    def values(self):
+        values = super().values()
+        values['period'] = self.period.text()
+        return values
 
     def clearPeriod(self):
         self.pipeline.edit({'period': ''}, source='validate', force=True)
@@ -834,20 +749,20 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
     def durations(self, text=None):
         """The window this period spells, against the primary's base time."""
         if text is None:
-            text = self.pipeline.value('period')
+            text = self.state.period
 
-        if not (isAcceptable(self.period, text) and self.primary.period and self.primary.durations is not None):
+        if not (self.state.isFieldAcceptable('period', text) and self.primary.period and self.primary.durations is not None):
             return None
 
         return parsePeriod(text, self.primary.durations[0])
 
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        super().populate(raw)
-        setLineText(self.period, raw.get('period', ''))
+        super().populate(state)
+        setLineText(self.period, state.period)
         coloredText(self.period)
 
     def bindSignal(self):
@@ -874,10 +789,13 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
 
 class TafFmSegment(TafGroupSegment):
 
-    rules = staticmethod(segmentRules)
-
     def __init__(self, name='FM', conf=None, context=None, primary=None):
         super().__init__(name, conf, context, primary)
+
+    def rules(self, state, previous, changed, source):
+        segmentRules(state, previous, changed, source)
+        if 'period' in changed or source == 'collect':
+            state.durations = self.durations(state.period)
 
     def setupValidator(self):
         super().setupValidator()
@@ -886,9 +804,9 @@ class TafFmSegment(TafGroupSegment):
 
     def durations(self, text=None):
         if text is None:
-            text = self.pipeline.value('period')
+            text = self.state.period
 
-        if not (isAcceptable(self.period, text) and self.primary.period and self.primary.durations is not None):
+        if not (self.state.isFieldAcceptable('period', text) and self.primary.period and self.primary.durations is not None):
             return None
 
         time = parseTime(text, self.primary.durations[0])
@@ -922,23 +840,11 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
         self.tempo.setFont(font)
         self.setupValidator()
         self.bindSignal()
-        self.populate(self.pipeline.raw)
+        self.populate(self.state)
 
-    def fromState(self):
-        raw = super().fromState()
-        raw.update({
-            'isNosig': self.state.isNosig,
-            'indicator': self.state.indicator,
-            'atChecked': self.state.atChecked,
-            'fmChecked': self.state.fmChecked,
-            'tlChecked': self.state.tlChecked,
-            'period': self.state.period,
-        })
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
-        raw.update({
+    def values(self):
+        values = super().values()
+        values.update({
             'isNosig': self.nosig.isChecked(),
             'indicator': 'BECMG' if self.becmg.isChecked() else 'TEMPO',
             'atChecked': self.at.isChecked(),
@@ -946,16 +852,7 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
             'tlChecked': self.tl.isChecked(),
             'period': self.period.text(),
         })
-        return raw
-
-    def apply(self, raw):
-        super().apply(raw)
-        self.state.isNosig = bool(raw.get('isNosig'))
-        self.state.indicator = raw.get('indicator', 'BECMG')
-        self.state.atChecked = bool(raw.get('atChecked'))
-        self.state.fmChecked = bool(raw.get('fmChecked'))
-        self.state.tlChecked = bool(raw.get('tlChecked'))
-        self.state.period = raw.get('period', '')
+        return values
 
     def fields(self):
         return super().fields() + [(self.period, 'period')]
@@ -988,20 +885,20 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
         time = utcnow() + datetime.timedelta(hours=1)
         self.period.setPlaceholderText('{:02d}'.format(time.hour))
 
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        isNosig = bool(raw.get('isNosig'))
+        isNosig = bool(state.isNosig)
         active = not isNosig
-        super().populate(raw, active=active)
+        super().populate(state, active=active)
 
-        indicator = raw.get('indicator', 'BECMG')
-        atChecked = bool(raw.get('atChecked'))
-        fmChecked = bool(raw.get('fmChecked'))
-        tlChecked = bool(raw.get('tlChecked'))
-        period = raw.get('period', '')
+        indicator = state.indicator
+        atChecked = bool(state.atChecked)
+        fmChecked = bool(state.fmChecked)
+        tlChecked = bool(state.tlChecked)
+        period = state.period
 
         setChecked(self.nosig, isNosig)
         setChecked(self.becmg, indicator == 'BECMG')
@@ -1029,15 +926,19 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
 
     def load(self, tokens):
         """Seed the form from a parsed trend group: state first, then render."""
-        self.state = TrendState.fromTokens(tokens, self.conf.units.tafSpeed,
-                                           self.conf.weatherWithIntensityList)
-        self.pipeline.sync(self.fromState(), source='load', derive=False, changed=True)
+        self.state = TrendState.fromTokens(
+            tokens,
+            self.conf.units.tafSpeed,
+            self.conf.weatherWithIntensityList,
+            schema=self.schema,
+        )
+        self.pipeline.sync(self.state, source='load', derive=False, changed=True)
 
     def check(self, scope):
         if scope == 'period':
             if not self.isPeriodActive():
                 return ({}, [])
-            rawPeriod = self.pipeline.value('period')
+            rawPeriod = self.state.period
             formatted = formatTrendPeriod(
                 rawPeriod,
                 atChecked=self.state.atChecked,

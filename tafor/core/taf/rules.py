@@ -86,59 +86,67 @@ def formatTrendPeriod(text, *, atChecked=False, fmChecked=False, tlChecked=False
     return text
 
 
-def segmentRules(raw, previous, changed, source):
+def segmentRules(state, previous, changed, source):
     """Apply cross-field derivation rules for a standard TAF/Trend segment."""
-    if raw.get('isCavok') and raw.get('isNsc'):
-        if not previous.get('isCavok'):
-            raw['isNsc'] = False
+    if state.isCavok and state.isNsc:
+        if not previous.isCavok:
+            state.isNsc = False
         else:
-            raw['isCavok'] = False
+            state.isCavok = False
 
-    if raw.get('isCavok'):
-        for key in ('vis', 'weather', 'weatherWithIntensity', 'cloud1', 'cloud2', 'cloud3', 'cb'):
-            raw[key] = ''
-    elif raw.get('isNsc'):
-        for key in ('cloud1', 'cloud2', 'cloud3', 'cb'):
-            raw[key] = ''
+    if state.isCavok:
+        state.visibility = ''
+        state.weather = ''
+        state.weatherWithIntensity = ''
+        state.cloud1 = ''
+        state.cloud2 = ''
+        state.cloud3 = ''
+        state.cb = ''
+    elif state.isNsc:
+        state.cloud1 = ''
+        state.cloud2 = ''
+        state.cloud3 = ''
+        state.cb = ''
 
-    if raw.get('wind', '') == '00000':
-        raw['gust'] = ''
+    if state.wind == '00000':
+        state.gust = ''
 
-    if (raw.get('weather') or '').upper() == 'NSW':
-        raw['weatherWithIntensity'] = ''
+    if state.weather.upper() == 'NSW':
+        state.weatherWithIntensity = ''
 
-    if (raw.get('cloud1') or '').upper().startswith('V'):
-        for key in ('cloud2', 'cloud3', 'cb'):
-            raw[key] = ''
+    if state.cloud1.upper().startswith('V'):
+        state.cloud2 = ''
+        state.cloud3 = ''
+        state.cb = ''
 
 
-def trendRules(raw, previous, changed, source):
+def trendRules(state, previous, changed, source):
     """Apply cross-field derivation rules for a METAR Trend forecast segment."""
-    segmentRules(raw, previous, changed, source)
+    segmentRules(state, previous, changed, source)
 
-    if raw.get('indicator', 'BECMG') == 'TEMPO' and raw.get('atChecked'):
-        raw['atChecked'] = False
+    if state.indicator == 'TEMPO' and state.atChecked:
+        state.atChecked = False
 
-    atChecked = bool(raw.get('atChecked'))
-    fmChecked = bool(raw.get('fmChecked'))
-    tlChecked = bool(raw.get('tlChecked'))
+    atChecked = bool(state.atChecked)
+    fmChecked = bool(state.fmChecked)
+    tlChecked = bool(state.tlChecked)
 
-    atChanged = atChecked != bool(previous.get('atChecked'))
-    fmChanged = fmChecked != bool(previous.get('fmChecked'))
-    tlChanged = tlChecked != bool(previous.get('tlChecked'))
+    atChanged = atChecked != bool(previous.atChecked)
+    fmChanged = fmChecked != bool(previous.fmChecked)
+    tlChanged = tlChecked != bool(previous.tlChecked)
 
     if atChecked and (fmChecked or tlChecked):
         if atChanged:
             fmChecked = False
             tlChecked = False
-            raw['fmChecked'] = False
-            raw['tlChecked'] = False
+            state.fmChecked = False
+            state.tlChecked = False
         else:
             atChecked = False
-            raw['atChecked'] = False
+            state.atChecked = False
 
     if atChanged or fmChanged or tlChanged or not (atChecked or fmChecked or tlChecked):
-        raw['period'] = ''
+        state.period = ''
 
     if source == 'user' and 'period' in changed and fmChecked and tlChecked:
-        raw['period'] = separatePeriod(raw.get('period', ''), previous.get('period', ''))
+        state.period = separatePeriod(state.period, previous.period)

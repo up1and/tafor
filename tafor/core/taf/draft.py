@@ -110,7 +110,7 @@ class TafDraft:
         """
         primary = self.primary
         heading = composeHeading(self.spec, self.bulletinNumber,
-                                 primary.icao, primary.date, primary.sequence)
+                                 primary.icao, primary.accepted('date'), primary.accepted('sequence'))
 
         return Taf(type=heading[0:2], heading=heading,
                    text=composeBody(primary, self.selectedStates()))

@@ -10,9 +10,10 @@ from PyQt5.QtWidgets import QComboBox, QWidget, QLabel, QLineEdit, QToolButton
 from tafor.core.parsers.base import Pattern
 from tafor.core.parsers.advisory import AshAdvisoryParser, TyphoonAdvisoryParser
 from tafor.core.sigmet import (
-    SigmetAshState, SigmetCancelState, SigmetCustomState, SigmetGeneralState,
-    SigmetTyphoonState, SigmetFormValidator, ashRules, cancelRules, customRules,
-    filterCustomText, flightLevelFormats, generalRules, typhoonRules,
+    SigmetAshState, SigmetCancelState, SigmetCustomState, SigmetFieldSchema,
+    SigmetGeneralState, SigmetTyphoonState, SigmetFormValidator, ashRules,
+    cancelRules, customRules, filterCustomText, flightLevelFormats,
+    generalRules, typhoonRules,
 )
 from tafor.core.sigmet.compose import (
     adjustCancelBeginning,
@@ -27,7 +28,7 @@ from tafor.core.utils.time import parseTime, utcnow
 from tafor.core.utils.common import iconPath
 from tafor.ui.qt import Ui_sigmet_ash, Ui_sigmet_cancel, Ui_sigmet_custom, Ui_sigmet_general, Ui_sigmet_typhoon
 from tafor.ui.forms.base import (
-    coloredText, isAcceptable, setComboOptions, setComboText, setLineText, setPlainText, setupFont,
+    coloredText, setComboOptions, setComboText, setLineText, setPlainText, setupFont,
 )
 from tafor.ui.forms.pipeline import FormPipeline
 from tafor.ui.styles import invalidTextStyle, validTextStyle
@@ -59,6 +60,7 @@ class BaseSigmet(QWidget):
     members = ()
 
     defaults = {}
+    schema = SigmetFieldSchema()
 
     def __init__(self, conf=None):
         super().__init__()
@@ -75,19 +77,31 @@ class BaseSigmet(QWidget):
         self.setupMainElementWidth()
         self.setupValidator()
         self.pipeline = FormPipeline(
-            initial=self.fromState(),
-            apply=self.apply,
+            self.state,
             rules=self.rules,
             validator=self.check,
-            render=lambda: self.populate(self.pipeline.raw),
+            render=lambda: self.populate(self.state),
             notify=self.notified.emit,
             changed=self.contentChanged.emit,
             effect=self.effect,
         )
         self.bindSignal()
 
-    def rules(self, raw, previous, changed, source):
-        pass
+    def rules(self, state, previous, changed, source):
+        state.header.area = self.conf.firName.split()[0] if self.conf.firName else ''
+        state.header.sign = category(self.designator())
+        state.header.icao = self.conf.airport
+
+        if (
+            state.isFieldAcceptable('beginningTime', state.header.beginningTime)
+            and state.isFieldAcceptable('endingTime', state.header.endingTime)
+        ):
+            state.durations = (
+                parseTime(state.header.beginningTime),
+                parseTime(state.header.endingTime),
+            )
+        else:
+            state.durations = None
 
     def effect(self, changed, source):
         pass
@@ -112,7 +126,7 @@ class BaseSigmet(QWidget):
     def setSequence(self, sequence):
         """The number the presenter handed this draft, rendered as the
         operator sees it."""
-        self.pipeline.edit({'sequence': str(sequence)}, source='seed', force=True)
+        self.pipeline.edit({'sequence': str(sequence)}, target=self.state.header, source='seed', force=True)
 
     def resetPeriod(self):
         """Anchor the validity period to the draft's span, then re-derive the
@@ -125,81 +139,58 @@ class BaseSigmet(QWidget):
         self.pipeline.edit({
             'beginningTime': beginningTime.strftime('%d%H%M'),
             'endingTime': endingTime.strftime('%d%H%M'),
-        }, source='seed', force=True)
+        }, target=self.state.header, source='seed', force=True)
 
-    def bindings(self):
-        """Pairs of ``(widget, fieldName)`` managed by the pipeline."""
+    def headerBindings(self):
+        """Pairs of ``(widget, fieldName)`` mapped onto ``self.state.header``."""
         return [
             (self.sequence, 'sequence'),
             (self.beginningTime, 'beginningTime'),
             (self.endingTime, 'endingTime'),
-        ] + [binding for part in self.parts for binding in part.bindings()]
+        ]
+
+    def bindings(self):
+        """Pairs of ``(widget, fieldName)`` mapped onto ``self.state``."""
+        return [binding for part in self.parts for binding in part.bindings()]
 
     def fields(self):
         """Every input widget whose value feeds the state, the parts' included."""
-        return [widget for widget, _ in self.bindings()]
+        return [widget for widget, _ in self.headerBindings() + self.bindings()]
 
-    def fromState(self):
-        raw = {
-            'sequence': self.state.header.sequence,
-            'beginningTime': self.state.header.beginningTime,
-            'endingTime': self.state.header.endingTime,
-        }
+    def values(self):
+        data = {}
         for part in self.parts:
-            raw.update(part.fromState())
-        return raw
+            data.update(part.values())
+        return data
 
-    def fromWidgets(self):
-        raw = {
-            'sequence': self.sequence.text(),
-            'beginningTime': self.beginningTime.text(),
-            'endingTime': self.endingTime.text(),
-        }
-        for part in self.parts:
-            raw.update(part.fromWidgets())
-        return raw
-
-    def apply(self, raw):
-        self.state.header.area = self.conf.firName.split()[0] if self.conf.firName else ''
-        self.state.header.sign = category(self.designator())
-        self.state.header.icao = self.conf.airport
-        self.state.header.sequence = raw.get('sequence', '')
-        beginText = raw.get('beginningTime', '')
-        endText = raw.get('endingTime', '')
-        self.state.header.beginningTime = beginText
-        self.state.header.endingTime = endText
-
-        if isAcceptable(self.beginningTime, beginText) and isAcceptable(self.endingTime, endText):
-            self.state.durations = (parseTime(beginText), parseTime(endText))
-        else:
-            self.state.durations = None
-
-        for part in self.parts:
-            part.apply(raw)
-
-    def editText(self, field, line, text):
+    def editText(self, field, line, text, *, target=None):
         upper = text.upper()
         if upper != text:
             setLineText(line, upper)
-        self.pipeline.edit({field: upper})
+        self.pipeline.edit({field: upper}, target=target)
 
     def editCombo(self, field, combo, index):
         text = combo.itemText(index) if 0 <= index < combo.count() else combo.currentText()
         self.pipeline.edit({field: text})
 
-    def finishText(self, field, line, scope=None):
+    def finishText(self, field, line, scope=None, *, target=None):
         if not line.isEnabled():
             return
-        self.editText(field, line, line.text())
-        self.pipeline.validate(scope or field)
+        self.editText(field, line, line.text(), target=target)
+        self.pipeline.validate(scope or field, target=target)
 
     def bindSignal(self):
         self.beginningTime.editingFinished.connect(
-            lambda: self.finishText('beginningTime', self.beginningTime, scope='period')
+            lambda: self.finishText('beginningTime', self.beginningTime, scope='period', target=self.state.header)
         )
         self.endingTime.editingFinished.connect(
-            lambda: self.finishText('endingTime', self.endingTime, scope='period')
+            lambda: self.finishText('endingTime', self.endingTime, scope='period', target=self.state.header)
         )
+
+        for widget, field in self.headerBindings():
+            widget.textEdited.connect(
+                lambda text, f=field, w=widget: self.editText(f, w, text, target=self.state.header)
+            )
 
         for widget, field in self.bindings():
             if isinstance(widget, QLineEdit):
@@ -233,10 +224,13 @@ class BaseSigmet(QWidget):
         return ({}, [])
 
     def collect(self):
-        self.pipeline.sync(self.fromWidgets(), source='collect', derive=True, changed=False)
+        self.state.header.sequence = self.sequence.text()
+        self.state.header.beginningTime = self.beginningTime.text()
+        self.state.header.endingTime = self.endingTime.text()
+        self.pipeline.sync(patch=self.values(), source='collect', derive=True, changed=False)
 
     def validate(self):
-        self.pipeline.validate('period')
+        self.pipeline.validate('period', target=self.state.header)
         for part in self.parts:
             for scope in part.scopes:
                 self.pipeline.validate(scope)
@@ -248,12 +242,8 @@ class BaseSigmet(QWidget):
         self.pipeline.edit(patch, source='overlap')
 
     def setLocationMode(self, mode):
-        # Only the typhoon body composes from its mode, so only it carries the
-        # field in raw; the other bodies keep this canvas fact on the state.
-        if 'mode' in self.pipeline.raw:
+        if hasattr(self.state, 'mode'):
             self.pipeline.edit({'mode': mode}, source='map')
-        else:
-            self.state.mode = mode
 
         for part in self.parts:
             part.setLocationMode(mode)
@@ -278,25 +268,25 @@ class BaseSigmet(QWidget):
     def span(self):
         return validDuration(self.designator())
 
-    def populate(self, raw=None):
+    def populate(self, state=None):
         """Write the header fields back from the state, the inverse of collect()."""
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+        if state is None:
+            self.pipeline.sync()
             return
 
-        setLineText(self.sequence, raw.get('sequence', ''))
-        setLineText(self.beginningTime, raw.get('beginningTime', ''))
-        setLineText(self.endingTime, raw.get('endingTime', ''))
+        setLineText(self.sequence, state.header.sequence)
+        setLineText(self.beginningTime, state.header.beginningTime)
+        setLineText(self.endingTime, state.header.endingTime)
         coloredText(self.sequence)
         coloredText(self.beginningTime)
         coloredText(self.endingTime)
 
         for part in self.parts:
-            part.populate(raw)
+            part.populate(state)
 
     def clear(self):
         self.state.clear()
-        self.pipeline.sync({**self.fromState(), **self.defaults}, source='clear', derive=True, changed=True)
+        self.pipeline.sync(patch=self.defaults, source='clear', derive=True, changed=True)
 
         for part in self.parts:
             part.clear()
@@ -331,16 +321,10 @@ class SigmetPart:
     def bindings(self):
         return []
 
-    def fromState(self):
+    def values(self):
         return {}
 
-    def fromWidgets(self):
-        return {}
-
-    def apply(self, raw):
-        pass
-
-    def populate(self, raw=None):
+    def populate(self, state=None):
         pass
 
     def check(self, scope):
@@ -372,33 +356,21 @@ class FlightLevelPart(SigmetPart):
             (self.format, 'flightLevelFormat'),
         ]
 
-    def fromState(self):
-        return {
-            'flightLevelFormat': self.widget.state.flightLevelFormat,
-            'flightLevelBase': self.widget.state.flightLevelBase,
-            'flightLevelTop': self.widget.state.flightLevelTop,
-        }
-
-    def fromWidgets(self):
+    def values(self):
         return {
             'flightLevelFormat': self.format.currentText(),
             'flightLevelBase': self.base.text(),
             'flightLevelTop': self.top.text(),
         }
 
-    def apply(self, raw):
-        self.widget.state.flightLevelFormat = raw.get('flightLevelFormat', '')
-        self.widget.state.flightLevelBase = raw.get('flightLevelBase', '')
-        self.widget.state.flightLevelTop = raw.get('flightLevelTop', '')
+    def populate(self, state=None):
+        if state is None:
+            state = self.widget.state
 
-    def populate(self, raw=None):
-        if raw is None:
-            raw = self.fromState()
-
-        fmt = raw.get('flightLevelFormat', '')
+        fmt = state.flightLevelFormat
         setComboText(self.format, fmt)
-        setLineText(self.base, raw.get('flightLevelBase', ''))
-        setLineText(self.top, raw.get('flightLevelTop', ''))
+        setLineText(self.base, state.flightLevelBase)
+        setLineText(self.top, state.flightLevelTop)
 
         baseEnabled = fmt not in ('TOP', 'TOP ABV', 'SFC', 'BLW')
         topEnabled = fmt != 'ABV'
@@ -423,8 +395,8 @@ class FlightLevelPart(SigmetPart):
         if not (self.base.isEnabled() and self.top.isEnabled()):
             return ({}, [])
 
-        base = self.widget.pipeline.value('flightLevelBase')
-        top = self.widget.pipeline.value('flightLevelTop')
+        base = self.widget.state.accepted('flightLevelBase')
+        top = self.widget.state.accepted('flightLevelTop')
         error = SigmetFormValidator.validateFlightLevel(base, top)
         if error:
             return ({scope: ''}, [_translate(error)])
@@ -446,30 +418,19 @@ class MovementPart(SigmetPart):
     def bindings(self):
         return [(self.speed, 'speed'), (self.direction, 'direction')]
 
-    def fromState(self):
-        return {
-            'direction': self.widget.state.direction,
-            'speed': self.widget.state.speed,
-        }
-
-    def fromWidgets(self):
+    def values(self):
         return {
             'direction': self.direction.currentText(),
             'speed': self.speed.text(),
         }
 
-    def apply(self, raw):
-        self.widget.state.direction = raw.get('direction', '')
-        speed = raw.get('speed', '')
-        self.widget.state.speed = speed if isAcceptable(self.speed, speed) else ''
+    def populate(self, state=None):
+        if state is None:
+            state = self.widget.state
 
-    def populate(self, raw=None):
-        if raw is None:
-            raw = self.fromState()
-
-        direction = raw.get('direction', '')
+        direction = state.direction
         setComboText(self.direction, direction)
-        setLineText(self.speed, raw.get('speed', ''))
+        setLineText(self.speed, state.speed)
 
         moving = direction != 'STNR'
         self.speed.setEnabled(moving)
@@ -488,30 +449,19 @@ class ObservationPart(SigmetPart):
     def bindings(self):
         return [(self.observedTime, 'observedTime'), (self.comeFrom, 'comeFrom')]
 
-    def fromState(self):
-        return {
-            'comeFrom': self.widget.state.comeFrom,
-            'observedTime': self.widget.state.observedTime,
-        }
-
-    def fromWidgets(self):
+    def values(self):
         return {
             'comeFrom': self.comeFrom.currentText(),
             'observedTime': self.observedTime.text(),
         }
 
-    def apply(self, raw):
-        self.widget.state.comeFrom = raw.get('comeFrom', '')
-        observedTime = raw.get('observedTime', '')
-        self.widget.state.observedTime = observedTime if isAcceptable(self.observedTime, observedTime) else ''
+    def populate(self, state=None):
+        if state is None:
+            state = self.widget.state
 
-    def populate(self, raw=None):
-        if raw is None:
-            raw = self.fromState()
-
-        comeFrom = raw.get('comeFrom', '')
+        comeFrom = state.comeFrom
         setComboText(self.comeFrom, comeFrom)
-        setLineText(self.observedTime, raw.get('observedTime', ''))
+        setLineText(self.observedTime, state.observedTime)
 
         label = (
             QCoreApplication.translate('Editor', 'Observed Time')
@@ -534,33 +484,23 @@ class ForecastPart(SigmetPart):
     def bindings(self):
         return [(self.forecastTime, 'forecastTime')]
 
-    def fromState(self):
-        return {
-            'forecastTime': self.widget.state.forecastTime,
-            'hasForecast': self.widget.state.hasForecast,
-        }
-
-    def fromWidgets(self):
+    def values(self):
         return {
             'forecastTime': self.forecastTime.text(),
             'hasForecast': self.widget.state.hasForecast,
         }
 
-    def apply(self, raw):
-        self.widget.state.hasForecast = bool(raw.get('hasForecast'))
-        self.widget.state.forecastTime = raw.get('forecastTime', '')
+    def populate(self, state=None):
+        if state is None:
+            state = self.widget.state
 
-    def populate(self, raw=None):
-        if raw is None:
-            raw = self.fromState()
-
-        hasForecast = bool(raw.get('hasForecast'))
+        hasForecast = bool(state.hasForecast)
         self.forecastTime.setEnabled(hasForecast)
         self.forecastTimeLabel.setEnabled(hasForecast)
         if self.finalPositionGroup is not None:
             self.finalPositionGroup.setEnabled(hasForecast)
 
-        setLineText(self.forecastTime, raw.get('forecastTime', ''))
+        setLineText(self.forecastTime, state.forecastTime)
         coloredText(self.forecastTime)
 
     def setupValidator(self):
@@ -783,7 +723,8 @@ class TyphoonAdvisoryImport(AdvisoryImport):
         if not self.widget.state.mode == 'polygon':
             locations += self.locationFeatures(self.initial.currentText(), self.final.currentText())
 
-        radius = int(self.widget.state.radius) if self.widget.state.radius else 0
+        radius = self.widget.state.accepted('radius')
+        radius = int(radius) if radius else 0
         for feature in locations:
             feature['properties']['radius'] = radius
 
@@ -862,15 +803,20 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
     def __init__(self, header, conf=None):
         super().__init__(conf=conf)
         self.setupUi(self)
-        self.state = SigmetGeneralState(unit=self.conf.units.sigmetSpeed, header=header)
+        self.state = SigmetGeneralState(
+            unit=self.conf.units.sigmetSpeed,
+            header=header,
+            schema=self.schema,
+        )
         self.initialize()
         setComboOptions(self.description, self.descriptions)
         setComboOptions(self.comeFrom, ['FCST', 'OBS'])
-        self.pipeline.sync({**self.fromState(), **self.defaults}, source='init', derive=True)
+        self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
-    def rules(self, raw, previous, changed, source):
+    def rules(self, state, previous, changed, source):
+        super().rules(state, previous, changed, source)
         generalRules(
-            raw,
+            state,
             previous,
             changed,
             source,
@@ -886,45 +832,30 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
             (self.intensityChange, 'intensityChange'),
         ]
 
-    def fromState(self):
-        raw = super().fromState()
-        raw.update({
-            'description': self.state.description,
-            'phenomenon': self.state.phenomenon,
-            'intensityChange': self.state.intensityChange,
-        })
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
-        raw.update({
+    def values(self):
+        values = super().values()
+        values.update({
             'description': self.description.currentText(),
             'phenomenon': self.phenomenon.currentText(),
             'intensityChange': self.intensityChange.currentText(),
         })
-        return raw
+        return values
 
-    def apply(self, raw):
-        super().apply(raw)
-        self.state.description = raw.get('description', '')
-        self.state.phenomenon = raw.get('phenomenon', '')
-        self.state.intensityChange = raw.get('intensityChange', '')
-
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        description = raw.get('description', '')
-        phenomenon = raw.get('phenomenon', '')
+        description = state.description
+        phenomenon = state.phenomenon
         setComboOptions(self.phenomenon, self.phenomena.get(description, self.defaultPhenomena))
         setComboOptions(self.format, flightLevelFormats(phenomenon))
 
-        super().populate(raw)
+        super().populate(state)
 
         setComboText(self.description, description)
         setComboText(self.phenomenon, phenomenon)
-        setComboText(self.intensityChange, raw.get('intensityChange', ''))
+        setComboText(self.intensityChange, state.intensityChange)
 
 
 class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
@@ -945,16 +876,22 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
     def __init__(self, header, conf=None):
         super().__init__(conf=conf)
         self.setupUi(self)
-        self.state = SigmetTyphoonState(unit=self.conf.units.sigmetSpeed, length=self.conf.units.length, header=header)
+        self.state = SigmetTyphoonState(
+            unit=self.conf.units.sigmetSpeed,
+            length=self.conf.units.length,
+            header=header,
+            schema=self.schema,
+        )
         self.initialize()
         setComboOptions(self.phenomenon, ['TC'])
         setComboOptions(self.comeFrom, ['OBS', 'FCST'])
         self.advisoryParser = TyphoonAdvisoryParser
-        self.pipeline.sync({**self.fromState(), **self.defaults}, source='init', derive=True)
+        self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
-    def rules(self, raw, previous, changed, source):
+    def rules(self, state, previous, changed, source):
+        super().rules(state, previous, changed, source)
         typhoonRules(
-            raw,
+            state,
             previous,
             changed,
             source,
@@ -971,7 +908,7 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
             'radius',
         )
         circleChanged = any(
-            self.pipeline.raw.get(key) != self.pipeline.previous.get(key)
+            getattr(self.state, key) != getattr(self.pipeline.previous, key)
             for key in circleKeys
         )
         if source not in ('map', 'clear', 'system') and circleChanged:
@@ -989,25 +926,9 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
             (self.intensityChange, 'intensityChange'),
         ]
 
-    def fromState(self):
-        raw = super().fromState()
-        raw.update({
-            'phenomenon': self.state.phenomenon,
-            'name': self.state.name,
-            'currentLatitude': self.state.currentLatitude,
-            'currentLongitude': self.state.currentLongitude,
-            'forecastLatitude': self.state.forecastLatitude,
-            'forecastLongitude': self.state.forecastLongitude,
-            'radius': self.state.radius,
-            'top': self.state.top,
-            'intensityChange': self.state.intensityChange,
-            'mode': self.state.mode,
-        })
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
-        raw.update({
+    def values(self):
+        values = super().values()
+        values.update({
             'phenomenon': self.phenomenon.currentText(),
             'name': self.name.text(),
             'currentLatitude': self.currentLatitude.text(),
@@ -1019,51 +940,22 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
             'intensityChange': self.intensityChange.currentText(),
             'mode': self.state.mode,
         })
-        return raw
+        return values
 
-    def apply(self, raw):
-        super().apply(raw)
-        self.state.phenomenon = raw.get('phenomenon', '') or self.phenomenon.currentText()
-        self.state.name = raw.get('name', '')
-        self.state.currentLatitude = (
-            raw.get('currentLatitude', '')
-            if isAcceptable(self.currentLatitude, raw.get('currentLatitude', ''))
-            else ''
-        )
-        self.state.currentLongitude = (
-            raw.get('currentLongitude', '')
-            if isAcceptable(self.currentLongitude, raw.get('currentLongitude', ''))
-            else ''
-        )
-        self.state.forecastLatitude = (
-            raw.get('forecastLatitude', '')
-            if isAcceptable(self.forecastLatitude, raw.get('forecastLatitude', ''))
-            else ''
-        )
-        self.state.forecastLongitude = (
-            raw.get('forecastLongitude', '')
-            if isAcceptable(self.forecastLongitude, raw.get('forecastLongitude', ''))
-            else ''
-        )
-        self.state.radius = raw.get('radius', '') if isAcceptable(self.radius, raw.get('radius', '')) else ''
-        self.state.top = raw.get('top', '') if isAcceptable(self.top, raw.get('top', '')) else ''
-        self.state.intensityChange = raw.get('intensityChange', '')
-        self.state.mode = raw.get('mode', self.state.mode)
-
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        super().populate(raw)
-        setLineText(self.name, raw.get('name', ''))
-        setLineText(self.top, raw.get('top', ''))
-        setComboText(self.intensityChange, raw.get('intensityChange', ''))
-        setLineText(self.radius, raw.get('radius', ''))
-        setLineText(self.currentLatitude, raw.get('currentLatitude', ''))
-        setLineText(self.currentLongitude, raw.get('currentLongitude', ''))
-        setLineText(self.forecastLatitude, raw.get('forecastLatitude', ''))
-        setLineText(self.forecastLongitude, raw.get('forecastLongitude', ''))
+        super().populate(state)
+        setLineText(self.name, state.name)
+        setLineText(self.top, state.top)
+        setComboText(self.intensityChange, state.intensityChange)
+        setLineText(self.radius, state.radius)
+        setLineText(self.currentLatitude, state.currentLatitude)
+        setLineText(self.currentLongitude, state.currentLongitude)
+        setLineText(self.forecastLatitude, state.forecastLatitude)
+        setLineText(self.forecastLongitude, state.forecastLongitude)
 
         for line in (
             self.name,
@@ -1138,14 +1030,15 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
 
     def circle(self, location):
         state = self.state
-        latitude = state.currentLatitude if location == 'initial' else state.forecastLatitude
-        longitude = state.currentLongitude if location == 'initial' else state.forecastLongitude
-        return typhoonCircleFeature(latitude, longitude, state.radius, location)
+        latitude = state.accepted('currentLatitude') if location == 'initial' else state.accepted('forecastLatitude')
+        longitude = state.accepted('currentLongitude') if location == 'initial' else state.accepted('forecastLongitude')
+        return typhoonCircleFeature(latitude, longitude, state.accepted('radius'), location)
 
 
 class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
 
     members = (ObservationPart, ForecastPart, FlightLevelPart, MovementPart, AshAdvisoryImport)
+    schema = SigmetFieldSchema(speedRange=(1, 200))
 
     locationChanged = pyqtSignal(dict)
 
@@ -1161,16 +1054,21 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
     def __init__(self, header, conf=None):
         super().__init__(conf=conf)
         self.setupUi(self)
-        self.state = SigmetAshState(unit=self.conf.units.sigmetSpeed, header=header)
+        self.state = SigmetAshState(
+            unit=self.conf.units.sigmetSpeed,
+            header=header,
+            schema=self.schema,
+        )
         self.initialize()
         setComboOptions(self.phenomenon, ['ERUPTION', 'CLD'])
         setComboOptions(self.comeFrom, ['FCST', 'OBS'])
         self.advisoryParser = AshAdvisoryParser
-        self.pipeline.sync({**self.fromState(), **self.defaults}, source='init', derive=True)
+        self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
-    def rules(self, raw, previous, changed, source):
+    def rules(self, state, previous, changed, source):
+        super().rules(state, previous, changed, source)
         ashRules(
-            raw,
+            state,
             previous,
             changed,
             source,
@@ -1186,22 +1084,10 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
             (self.intensityChange, 'intensityChange'),
         ]
 
-    def fromState(self):
-        raw = super().fromState()
-        raw.update({
-            'phenomenon': self.state.phenomenon,
-            'name': self.state.name,
-            'currentLatitude': self.state.currentLatitude,
-            'currentLongitude': self.state.currentLongitude,
-            'intensityChange': self.state.intensityChange,
-            'isEruption': self.state.isEruption,
-        })
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
+    def values(self):
+        values = super().values()
         phenomenon = self.phenomenon.currentText()
-        raw.update({
+        values.update({
             'phenomenon': phenomenon,
             'name': self.name.text(),
             'currentLatitude': self.currentLatitude.text(),
@@ -1209,33 +1095,15 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
             'intensityChange': self.intensityChange.currentText(),
             'isEruption': phenomenon == 'ERUPTION',
         })
-        return raw
+        return values
 
-    def apply(self, raw):
-        super().apply(raw)
-        phenomenon = raw.get('phenomenon', 'ERUPTION')
-        self.state.phenomenon = phenomenon
-        self.state.name = raw.get('name', '')
-        self.state.currentLatitude = (
-            raw.get('currentLatitude', '')
-            if isAcceptable(self.currentLatitude, raw.get('currentLatitude', ''))
-            else ''
-        )
-        self.state.currentLongitude = (
-            raw.get('currentLongitude', '')
-            if isAcceptable(self.currentLongitude, raw.get('currentLongitude', ''))
-            else ''
-        )
-        self.state.intensityChange = raw.get('intensityChange', '')
-        self.state.isEruption = bool(raw.get('isEruption', phenomenon == 'ERUPTION'))
-
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        super().populate(raw)
-        isEruption = bool(raw.get('isEruption', True))
+        super().populate(state)
+        isEruption = bool(state.isEruption)
         self.name.setEnabled(isEruption)
         self.nameLabel.setEnabled(isEruption)
         self.currentLatitude.setEnabled(isEruption)
@@ -1243,12 +1111,12 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
         self.currentLongitude.setEnabled(isEruption)
         self.currentLongitudeLabel.setEnabled(isEruption)
 
-        setLineText(self.name, raw.get('name', ''))
-        setLineText(self.currentLatitude, raw.get('currentLatitude', ''))
-        setLineText(self.currentLongitude, raw.get('currentLongitude', ''))
-        setComboText(self.intensityChange, raw.get('intensityChange', ''))
+        setLineText(self.name, state.name)
+        setLineText(self.currentLatitude, state.currentLatitude)
+        setLineText(self.currentLongitude, state.currentLongitude)
+        setComboText(self.intensityChange, state.intensityChange)
 
-        phenomenon = raw.get('phenomenon', 'ERUPTION')
+        phenomenon = state.phenomenon or 'ERUPTION'
         setComboText(self.phenomenon, phenomenon if self.phenomenon.findText(phenomenon) >= 0 else 'ERUPTION')
 
         coloredText(self.name)
@@ -1274,6 +1142,7 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
 class AirmetGeneral(SigmetGeneral):
 
     members = (ObservationPart, ForecastPart, AirmetFlightLevelPart, MovementPart)
+    schema = SigmetFieldSchema(baseRange=(1, 100), topRange=(1, 150))
 
     # AIRMET coverage codes and the phenomena each one admits. A different
     # vocabulary from the SIGMET intensities above, not a subset of them.
@@ -1303,21 +1172,21 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
         super().__init__(conf=conf)
         self.setupUi(self)
         self.cancelSequenceLine = self.cancelSequence.lineEdit()
-        self.state = SigmetCancelState(header=header)
+        self.state = SigmetCancelState(header=header, schema=self.schema)
         self.initialize()
-        self.pipeline.sync({**self.fromState(), **self.defaults}, source='init', derive=True)
+        self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
     def bindSignal(self):
         super().bindSignal()
         self.cancelSequence.activated[int].connect(self.selectCancelIndex)
 
     def selectCancelIndex(self, index):
-        if index < 0 or index == self.pipeline.value('cancelIndex', None):
+        if index < 0 or index == self.state.cancelIndex:
             return
         text = self.cancelSequence.itemText(index)
         self.pipeline.edit({'cancelIndex': index, 'cancelSequence': text}, source='user', force=True)
 
-    def editText(self, field, line, text):
+    def editText(self, field, line, text, *, target=None):
         if field == 'cancelSequence':
             upper = text.upper()
             if upper != text:
@@ -1325,31 +1194,32 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
             self.pipeline.edit({'cancelSequence': upper, 'cancelIndex': None})
             return
 
-        super().editText(field, line, text)
+        super().editText(field, line, text, target=target)
 
-    def rules(self, raw, previous, changed, source):
+    def rules(self, state, previous, changed, source):
         cancelRules(
-            raw,
+            state,
             previous,
             changed,
             source,
             resolveValid=self.findValid,
             adjustBeginning=self.adjustCancelTimes,
         )
+        super().rules(state, previous, changed, source)
 
-    def adjustCancelTimes(self, raw, cancelBegin, cancelEnd):
-        if isAcceptable(self.cancelEndingTime, cancelEnd):
-            raw['endingTime'] = cancelEnd
+    def adjustCancelTimes(self, state, cancelBegin, cancelEnd):
+        if state.isFieldAcceptable('cancelEndingTime', cancelEnd):
+            state.header.endingTime = cancelEnd
 
-        if isAcceptable(self.cancelBeginningTime, cancelBegin):
+        if state.isFieldAcceptable('cancelBeginningTime', cancelBegin):
             start, _ = self.periodTime()
             beginning = adjustCancelBeginning(
                 cancelBegin,
                 start,
-                raw.get('endingTime', ''),
+                state.header.endingTime,
                 utcnow(),
             )
-            raw['beginningTime'] = beginning.strftime('%d%H%M')
+            state.header.beginningTime = beginning.strftime('%d%H%M')
 
     def bindings(self):
         return super().bindings() + [
@@ -1358,43 +1228,27 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
             (self.cancelSequence.lineEdit(), 'cancelSequence'),
         ]
 
-    def fromState(self):
-        raw = super().fromState()
-        raw.update({
-            'cancelIndex': None,
-            'cancelSequence': self.state.cancelSequence,
-            'cancelBeginningTime': self.state.cancelBeginningTime,
-            'cancelEndingTime': self.state.cancelEndingTime,
-        })
-        return raw
-
-    def fromWidgets(self):
-        raw = super().fromWidgets()
+    def values(self):
+        values = super().values()
         index = self.cancelSequence.currentIndex()
         text = self.cancelSequence.currentText()
         matchedIndex = index if 0 <= index < self.cancelSequence.count() and self.cancelSequence.itemText(index) == text else None
-        raw.update({
+        values.update({
             'cancelIndex': matchedIndex,
             'cancelSequence': text,
             'cancelBeginningTime': self.cancelBeginningTime.text(),
             'cancelEndingTime': self.cancelEndingTime.text(),
         })
-        return raw
+        return values
 
-    def apply(self, raw):
-        super().apply(raw)
-        self.state.cancelSequence = raw.get('cancelSequence', '').strip()
-        self.state.cancelBeginningTime = raw.get('cancelBeginningTime', '')
-        self.state.cancelEndingTime = raw.get('cancelEndingTime', '')
-
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        super().populate(raw)
-        cancelIndex = raw.get('cancelIndex')
-        cancelSequence = raw.get('cancelSequence', '')
+        super().populate(state)
+        cancelIndex = state.cancelIndex
+        cancelSequence = state.cancelSequence
         with QSignalBlocker(self.cancelSequence):
             if cancelIndex is not None and 0 <= cancelIndex < self.cancelSequence.count():
                 if self.cancelSequence.currentIndex() != cancelIndex:
@@ -1402,8 +1256,8 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
             elif cancelSequence == '' and self.cancelSequence.currentIndex() != -1:
                 self.cancelSequence.setCurrentIndex(-1)
         setLineText(self.cancelSequence.lineEdit(), cancelSequence)
-        setLineText(self.cancelBeginningTime, raw.get('cancelBeginningTime', ''))
-        setLineText(self.cancelEndingTime, raw.get('cancelEndingTime', ''))
+        setLineText(self.cancelBeginningTime, state.cancelBeginningTime)
+        setLineText(self.cancelEndingTime, state.cancelEndingTime)
         coloredText(self.cancelSequence.lineEdit())
         coloredText(self.cancelBeginningTime)
         coloredText(self.cancelEndingTime)
@@ -1455,42 +1309,35 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
 
 class SigmetCustom(BaseSigmet, Ui_sigmet_custom.Ui_Editor):
 
-    rules = staticmethod(customRules)
-
     def __init__(self, header, conf=None):
         super().__init__(conf=conf)
         self.setupUi(self)
-        self.state = SigmetCustomState(header=header)
+        self.state = SigmetCustomState(header=header, schema=self.schema)
         self.setupApiSign()
         self.initialize()
         self.upperTextEdit()
-        self.pipeline.sync({**self.fromState(), **self.defaults}, source='init', derive=True)
+        self.pipeline.sync(patch=self.defaults, source='init', derive=True)
+
+    def rules(self, state, previous, changed, source):
+        super().rules(state, previous, changed, source)
+        customRules(state, previous, changed, source)
 
     def bindSignal(self):
         super().bindSignal()
         self.text.textChanged.connect(lambda: self.pipeline.edit({'text': self.text.toPlainText()}))
 
-    def fromState(self):
-        raw = super().fromState()
-        raw['text'] = self.state.text
-        return raw
+    def values(self):
+        values = super().values()
+        values['text'] = self.text.toPlainText()
+        return values
 
-    def fromWidgets(self):
-        raw = super().fromWidgets()
-        raw['text'] = self.text.toPlainText()
-        return raw
-
-    def apply(self, raw):
-        super().apply(raw)
-        self.state.text = raw.get('text', '').strip()
-
-    def populate(self, raw=None):
-        if raw is None:
-            self.pipeline.sync(self.fromState())
+    def populate(self, state=None):
+        if state is None:
+            self.pipeline.sync()
             return
 
-        super().populate(raw)
-        setPlainText(self.text, raw.get('text', ''))
+        super().populate(state)
+        setPlainText(self.text, state.text)
 
     def upperTextEdit(self):
         upper = QTextCharFormat()

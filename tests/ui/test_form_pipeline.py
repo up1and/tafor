@@ -1,4 +1,5 @@
 import ast
+import dataclasses
 from pathlib import Path
 
 from PyQt5.QtWidgets import QCheckBox, QComboBox, QLineEdit, QRadioButton, QTextEdit
@@ -11,6 +12,25 @@ from tafor.ui.forms import (
     setLineText,
     setPlainText,
 )
+
+
+@dataclasses.dataclass
+class _Header:
+    sequence: str = ''
+
+    def snapshot(self):
+        return dataclasses.replace(self)
+
+
+@dataclasses.dataclass
+class _DummyState:
+    wind: str = ''
+    gust: str = ''
+    period: str = ''
+    header: _Header = dataclasses.field(default_factory=_Header)
+
+    def snapshot(self):
+        return dataclasses.replace(self, header=self.header.snapshot())
 
 
 class TestFormPipeline:
@@ -30,18 +50,13 @@ class TestFormPipeline:
 
     def test_edit_runs_stages_in_order_and_tracks_previous(self):
         calls = []
-        state = {'wind': '', 'gust': ''}
+        state = _DummyState()
 
-        def apply(raw):
-            calls.append(('apply', dict(raw)))
-            state['wind'] = raw.get('wind', '')
-            state['gust'] = raw.get('gust', '')
-
-        def rules(raw, previous, changed, source):
-            calls.append(('rules', dict(raw), dict(previous), set(changed), source))
+        def rules(current, previous, changed, source):
+            calls.append(('rules', current.snapshot(), previous.snapshot(), set(changed), source))
 
         def render():
-            calls.append(('render', dict(state)))
+            calls.append(('render', state.wind, state.gust))
 
         def changed():
             calls.append(('changed',))
@@ -50,8 +65,7 @@ class TestFormPipeline:
             calls.append(('effect', set(changedFields), source))
 
         pipeline = FormPipeline(
-            {'wind': '', 'gust': ''},
-            apply=apply,
+            state,
             rules=rules,
             render=render,
             changed=changed,
@@ -62,16 +76,15 @@ class TestFormPipeline:
 
         assert applied is True
         assert pipeline.value('wind') == '24008'
-        assert pipeline.previous == {'wind': '', 'gust': ''}
+        assert pipeline.previous == _DummyState()
         assert calls == [
-            ('apply', {'wind': '24008', 'gust': ''}),
-            ('rules', {'wind': '24008', 'gust': ''}, {'wind': '', 'gust': ''}, {'wind'}, 'user'),
-            ('render', {'wind': '24008', 'gust': ''}),
+            ('rules', _DummyState(wind='24008'), _DummyState(), {'wind'}, 'user'),
+            ('render', '24008', ''),
             ('changed',),
             ('effect', {'wind'}, 'user'),
         ]
 
-    def test_edit_skips_when_patch_matches_raw_unless_forced(self):
+    def test_edit_skips_when_patch_matches_state_unless_forced(self):
         renders = 0
         changes = 0
         effects = []
@@ -88,7 +101,7 @@ class TestFormPipeline:
             effects.append((set(changedFields), source))
 
         pipeline = FormPipeline(
-            {'wind': '24008'},
+            _DummyState(wind='24008'),
             render=render,
             changed=changed,
             effect=effect,
@@ -105,75 +118,72 @@ class TestFormPipeline:
         assert changes == 1
         assert effects == [({'wind'}, 'clock')]
 
-    def test_partial_raw_input_kept_while_domain_state_stays_empty(self):
-        state = {'wind': ''}
+    def test_rules_mutating_state_runs_once_and_keeps_previous_and_header_snapshot(self):
+        ruleCalls = []
+        state = _DummyState(period='101', wind='00000', gust='15', header=_Header(sequence='1'))
 
-        def apply(raw):
-            value = raw.get('wind', '')
-            state['wind'] = value if len(value) == 5 else ''
+        def rules(current, previous, changed, source):
+            ruleCalls.append((current.period, previous.period, previous.header.sequence))
+            if 'period' in changed and len(current.period) > len(previous.period) and len(current.period) == 4:
+                current.period = current.period + '/'
+            if current.wind == '00000':
+                current.gust = ''
 
-        pipeline = FormPipeline({'wind': ''}, apply=apply)
-
-        pipeline.edit({'wind': '120'})
-        assert pipeline.value('wind') == '120'
-        assert state['wind'] == ''
-
-        pipeline.edit({'wind': '12015'})
-        assert pipeline.value('wind') == '12015'
-        assert state['wind'] == '12015'
-
-    def test_rules_mutating_raw_triggers_second_apply_and_keeps_previous(self):
-        applyCalls = []
-        state = {'period': '', 'wind': '00000', 'gust': '15'}
-
-        def apply(raw):
-            applyCalls.append(dict(raw))
-            state['period'] = raw.get('period', '')
-            state['wind'] = raw.get('wind', '')
-            state['gust'] = raw.get('gust', '')
-
-        def rules(raw, previous, changed, source):
-            if 'period' in changed and len(raw['period']) > len(previous.get('period', '')) and len(raw['period']) == 4:
-                raw['period'] = raw['period'] + '/'
-            if raw.get('wind') == '00000':
-                raw['gust'] = ''
-
-        pipeline = FormPipeline(
-            {'period': '101', 'wind': '00000', 'gust': '15'},
-            apply=apply,
-            rules=rules,
-        )
+        pipeline = FormPipeline(state, rules=rules)
 
         pipeline.edit({'period': '1012'})
 
+        assert state.period == '1012/'
+        assert state.gust == ''
         assert pipeline.value('period') == '1012/'
-        assert pipeline.value('gust') == ''
-        assert pipeline.previous['period'] == '101'
-        assert state['period'] == '1012/'
-        assert state['gust'] == ''
-        assert len(applyCalls) == 2
+        assert pipeline.previous.period == '101'
+        assert len(ruleCalls) == 1
 
         pipeline.edit({'period': '1012'})
-        assert pipeline.previous['period'] == '1012/'
+        assert pipeline.previous.period == '1012/'
         assert pipeline.value('period') == '1012'
 
-    def test_validate_scope_with_rejection_clears_raw_and_state_and_rerenders(self):
-        state = {'wind': '24010', 'gust': '12'}
+        state.header.sequence = '2'
+        assert pipeline.previous.header.sequence == '1'
+
+    def test_target_edit_value_validate_and_header_snapshot(self):
+        state = _DummyState(header=_Header(sequence='1'))
+        notifications = []
+
+        def validator(scope):
+            if scope == 'sequence' and state.header.sequence == '99':
+                return ({'sequence': ''}, ['bad_sequence'])
+            return ({}, [])
+
+        pipeline = FormPipeline(state, validator=validator, notify=notifications.append)
+
+        assert pipeline.value('sequence', target=state.header) == '1'
+        assert pipeline.edit({'sequence': '2'}, target=state.header) is True
+        assert state.header.sequence == '2'
+        assert pipeline.value('sequence', target=state.header) == '2'
+        assert pipeline.previous.header.sequence == '1'
+        assert pipeline.previous.header is not state.header
+
+        assert pipeline.edit({'sequence': '99'}, target=state.header) is True
+        assert pipeline.validate('sequence', target=state.header) == ['bad_sequence']
+        assert state.header.sequence == ''
+        assert notifications == ['bad_sequence']
+
+    def test_validate_scope_with_rejection_and_normalization(self):
+        state = _DummyState(wind='24010', gust='12', period='2400')
         renders = 0
         changes = 0
         effects = []
         notifications = []
 
-        def apply(raw):
-            state['wind'] = raw.get('wind', '')
-            state['gust'] = raw.get('gust', '')
-
-        def rules(raw, previous, changed, source):
+        def rules(current, previous, changed, source):
             effects.append(('rules', set(changed), source))
 
         def validator(scope):
-            if scope in (None, 'gust') and state['gust'] == '12':
+            if scope in (None, 'gust') and state.gust == '12':
                 return ({'gust': ''}, ['gust_too_low'])
+            if scope == 'period' and state.period == '2400':
+                return ({'period': '0000'}, [])
             return ({}, [])
 
         def render():
@@ -188,8 +198,7 @@ class TestFormPipeline:
             effects.append(('effect', set(changedFields), source))
 
         pipeline = FormPipeline(
-            {'wind': '24010', 'gust': '12'},
-            apply=apply,
+            state,
             rules=rules,
             validator=validator,
             render=render,
@@ -199,50 +208,24 @@ class TestFormPipeline:
         )
 
         errors = pipeline.validate('gust')
-
         assert errors == ['gust_too_low']
-        assert pipeline.value('gust') == ''
-        assert state['gust'] == ''
+        assert state.gust == ''
         assert renders == 1
         assert changes == 1
+        assert notifications == ['gust_too_low']
+
+        errors = pipeline.validate('period')
+        assert errors == []
+        assert state.period == '0000'
+        assert renders == 2
+        assert changes == 2
         assert notifications == ['gust_too_low']
         assert effects == [
             ('rules', {'gust'}, 'validate'),
             ('effect', {'gust'}, 'validate'),
+            ('rules', {'period'}, 'validate'),
+            ('effect', {'period'}, 'validate'),
         ]
-
-    def test_validate_scope_with_normalization_patch_updates_without_notifying(self):
-        state = {'period': '2400'}
-        renders = 0
-        notifications = []
-
-        def apply(raw):
-            state['period'] = raw.get('period', '')
-
-        def validator(scope):
-            if scope == 'period' and state['period'] == '2400':
-                return ({'period': '0000'}, [])
-            return ({}, [])
-
-        def render():
-            nonlocal renders
-            renders += 1
-
-        pipeline = FormPipeline(
-            {'period': '2400'},
-            apply=apply,
-            validator=validator,
-            render=render,
-            notify=notifications.append,
-        )
-
-        errors = pipeline.validate('period')
-
-        assert errors == []
-        assert pipeline.value('period') == '0000'
-        assert state['period'] == '0000'
-        assert renders == 1
-        assert notifications == []
 
     def test_validate_scope_noop_and_error_without_patch(self):
         renders = 0
@@ -264,7 +247,7 @@ class TestFormPipeline:
             changes += 1
 
         pipeline = FormPipeline(
-            {'wind': '24008'},
+            _DummyState(wind='24008'),
             validator=validator,
             render=render,
             notify=notifications.append,
@@ -283,21 +266,16 @@ class TestFormPipeline:
         assert notifications == ['warn_only']
 
     def test_validate_without_scope_passes_none_and_clears_rejected_fields(self):
-        state = {'wind': '24010', 'gust': '12'}
+        state = _DummyState(wind='24010', gust='12')
         scopes = []
         notifications = []
-
-        def apply(raw):
-            state['wind'] = raw.get('wind', '')
-            state['gust'] = raw.get('gust', '')
 
         def validator(scope):
             scopes.append(scope)
             return ({'gust': ''}, ['gust_too_low'])
 
         pipeline = FormPipeline(
-            {'wind': '24010', 'gust': '12'},
-            apply=apply,
+            state,
             validator=validator,
             notify=notifications.append,
         )
@@ -306,21 +284,15 @@ class TestFormPipeline:
 
         assert scopes == [None]
         assert errors == ['gust_too_low']
-        assert pipeline.value('gust') == ''
-        assert state['gust'] == ''
+        assert state.gust == ''
         assert notifications == ['gust_too_low']
 
-    def test_sync_controls_derive_and_changed_emission(self):
-        applyCalls = 0
+    def test_sync_controls_patch_replacement_derive_and_changed_emission(self):
         ruleCalls = []
         renderCalls = 0
         changedCalls = 0
 
-        def apply(raw):
-            nonlocal applyCalls
-            applyCalls += 1
-
-        def rules(raw, previous, changed, source):
+        def rules(current, previous, changed, source):
             ruleCalls.append((set(changed), source))
 
         def render():
@@ -331,41 +303,47 @@ class TestFormPipeline:
             nonlocal changedCalls
             changedCalls += 1
 
+        state = _DummyState(wind='18012')
         pipeline = FormPipeline(
-            {'wind': ''},
-            apply=apply,
+            state,
             rules=rules,
             render=render,
             changed=changed,
         )
 
-        pipeline.sync({'wind': '18012'})
-        assert pipeline.raw == {'wind': '18012'}
-        assert pipeline.previous == {'wind': '18012'}
-        assert applyCalls == 0
+        pipeline.sync()
+        assert pipeline.state is state
+        assert pipeline.previous == state
         assert ruleCalls == []
         assert renderCalls == 1
         assert changedCalls == 0
 
-        pipeline.sync({'wind': '20010', 'gust': ''}, source='advisory', derive=True, changed=True)
-        assert applyCalls == 1
+        pipeline.sync(patch={'wind': '20010', 'gust': ''}, source='advisory', derive=True, changed=True)
+        assert state.wind == '20010'
         assert ruleCalls == [({'wind', 'gust'}, 'advisory')]
         assert renderCalls == 2
         assert changedCalls == 1
 
+        replacement = _DummyState(wind='27015')
+        pipeline.sync(replacement, source='load', derive=False, changed=True)
+        assert pipeline.state is replacement
+        assert pipeline.value('wind') == '27015'
+        assert renderCalls == 3
+        assert changedCalls == 2
+
     def test_source_propagation_for_external_origins(self):
         seenSources = []
 
-        def rules(raw, previous, changed, source):
+        def rules(current, previous, changed, source):
             seenSources.append(('rules', source))
 
         def effect(changed, source):
             seenSources.append(('effect', source))
 
-        pipeline = FormPipeline({}, rules=rules, effect=effect)
+        pipeline = FormPipeline(_DummyState(), rules=rules, effect=effect)
 
         for source in ('user', 'map', 'advisory', 'clock'):
-            pipeline.edit({'field': source}, source=source)
+            pipeline.edit({'wind': source}, source=source)
 
         assert seenSources == [
             ('rules', 'user'),
