@@ -179,8 +179,6 @@ class SigmetPresenter:
         self.context.layer.setState({'selected': filtered})
 
     def commit(self):
-        # Read the form before judging it: see TafPresenter.commit().
-        self.view.collect()
         self.view.validate()
 
         if self.hasAcceptableInput():
@@ -327,14 +325,6 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
 
     def setCustomText(self, latest):
         self.customForm.setLatestText(latest)
-
-    def collect(self):
-        """Read the current form's widgets into its state -- the commit prelude.
-
-        Only the form on screen: the other five keep their own drafts but they
-        are not part of the report being composed.
-        """
-        self.currentForm.collect()
 
     def validate(self):
         self.currentForm.validate()

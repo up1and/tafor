@@ -173,11 +173,11 @@ class TestTrendRules:
         assert state.fmChecked is True
         assert state.period == ''
 
-    def test_collect_same_snapshot_keeps_period(self):
+    def test_system_sync_with_same_snapshot_keeps_period(self):
         state = _trendState(fmChecked=True, tlChecked=True, period='0915/1015')
         previous = dataclasses.replace(state)
 
-        trendRules(state, previous, {f.name for f in dataclasses.fields(state)}, 'collect')
+        trendRules(state, previous, {f.name for f in dataclasses.fields(state)}, 'system')
 
         assert state.period == '0915/1015'
 

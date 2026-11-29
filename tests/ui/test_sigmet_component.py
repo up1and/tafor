@@ -62,7 +62,6 @@ class StubView(QObject):
         self.shownForm = None
         self.seeded = None
         self.customText = None
-        self.collected = False
         self.validated = False
         self.cleared = False
         self.enabled = None
@@ -76,9 +75,6 @@ class StubView(QObject):
 
     def setCustomText(self, latest):
         self.customText = latest
-
-    def collect(self):
-        self.collected = True
 
     def validate(self):
         self.validated = True
@@ -277,7 +273,6 @@ class TestSigmetPresenter:
 
         view.submitted.emit()
 
-        assert view.collected is True
         assert view.validated is True
         assert len(messages) == 1
         assert messages[0].type == 'WS'
@@ -493,20 +488,23 @@ class TestSigmetEditor:
             '{} SEV TS OBS AT 0800Z FL080/120 MOV NE 25KMH NC='.format(conf.firName),
         ])
 
-    def test_a_field_that_never_collected_is_read_before_the_commit(self, editor, presenter):
-        """The same guard as the TAF editor: a control whose signal never fired
-        must still reach the message, because the commit entry reads it."""
+    def test_commit_composes_from_state_without_collect_or_values(self, editor, presenter):
+        """With widget events closed into the pipeline, collect() and
+        values() are gone and commit() validates/composes from state only."""
         general = editor.generalContent
+
         general.direction.setCurrentIndex(general.direction.findText('N'))
+        general.direction.activated.emit(general.direction.currentIndex())
         general.speed.setText('20')
+        general.speed.textEdited.emit('20')
 
         with QSignalBlocker(general.speed):
             general.speed.setText('45')
 
         editor.submitted.emit()
 
-        assert general.state.speed == '45'
-        assert 'MOV N 45' in presenter.compose().text
+        assert general.state.speed == '20'
+        assert 'MOV N 20' in presenter.compose().text
 
     def test_the_overlap_mode_writes_the_state_forecast_flag(self, editor):
         editor.generalContent.setOverlapMode('final')
@@ -627,12 +625,12 @@ class TestSigmetEditor:
         assert editor.typhoonContent.state.mode == 'circle'
 
     def _assert_every_input_announces(self, qtbot, content):
-        # the anti-miss guard for the fields() wiring: a declared input that
+        # the anti-miss guard for the bindings() wiring: a declared input that
         # fails to fire contentChanged means a missed connect
         changed = []
         content.contentChanged.connect(lambda: changed.append(1))
 
-        for widget in content.fields():
+        for widget, *_ in content.bindings():
             del changed[:]
             if isinstance(widget, QComboBox):
                 if widget.count() < 2:
@@ -913,8 +911,9 @@ class TestSigmetCustomText:
 
     def test_form_notified_updates_editor_notification_area(self, editor, frozen_time):
         editor.generalContent.beginningTime.setText('100800')
+        editor.generalContent.beginningTime.textEdited.emit('100800')
         editor.generalContent.endingTime.setText('102300')
-        editor.generalContent.collect()
+        editor.generalContent.endingTime.textEdited.emit('102300')
         editor.generalContent.validate()
 
         assert editor.notificationArea.text() == 'Valid period more than the permitted hours'

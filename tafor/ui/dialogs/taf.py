@@ -27,7 +27,7 @@ class TafPresenter:
 
     def bindSignal(self):
         self.view.groupToggled.connect(self.toggleGroup)
-        self.view.opened.connect(self.updateHeader)
+        self.view.opened.connect(lambda: self.updateHeader(self.draft.primary.modifier))
         self.view.closed.connect(self.clear)
         self.view.submitted.connect(self.commit)
 
@@ -38,7 +38,7 @@ class TafPresenter:
         for g in self.view.groups:
             g.periodFinished.connect(lambda segment=g: self.validateGroupPeriod(segment))
 
-        self.view.primary.modifierChanged.connect(lambda _: self.updateHeader())
+        self.view.primary.modifierChanged.connect(self.updateHeader)
         self.view.primary.periodShiftRequested.connect(self.shiftPeriod)
 
     def toggleGroup(self, family, number):
@@ -65,9 +65,8 @@ class TafPresenter:
         count = self.repository.amendCount(period, modifier)
         return amendSequence(count, modifier)
 
-    def updateHeader(self):
-        """Re-derive the header the radios imply and redraw the draft."""
-        modifier = self.view.primary.modifier
+    def updateHeader(self, modifier):
+        """Re-derive the header for ``modifier`` and redraw the draft."""
         period = self.impliedPeriod(self.draft.taf(), modifier)
         # A cancellation is numbered like an amendment; only a correction has
         # its own notation.
@@ -91,7 +90,7 @@ class TafPresenter:
         else:
             return
 
-        self.updateHeader()
+        self.updateHeader(self.draft.primary.modifier)
 
     def validateGroupPeriod(self, segment):
         if segment.indicator == 'FM':
@@ -122,14 +121,7 @@ class TafPresenter:
             self.view.showNotification(_translate(error))
 
     def commit(self):
-        """Read what is on screen, judge it, and hand the message on.
-
-        The collect comes first: a control whose signal never fired must not be
-        validated, nor composed, from the value it did not carry. compose() is
-        then a pure read of the state.
-        """
-        self.view.collect()
-
+        """Validate all active segments, compose, and emit."""
         # Validate all active segments before proceeding
         if not self.view.isCancelMode():
             for s in self.view.segments(selectedOnly=True):
@@ -234,17 +226,6 @@ class TafEditor(BaseEditor):
         if selectedOnly:
             return [self.primary] + self.selectedGroups()
         return [self.primary] + self.groups
-
-    def collect(self):
-        """Read every active segment's widgets into its state.
-
-        The commit prelude: called by the presenter's commit() so that the
-        message is composed from what is on screen, not from the last value a
-        signal happened to collect. Unselected groups are left alone -- their
-        state is not part of this report.
-        """
-        for segment in self.segments(selectedOnly=True):
-            segment.collect()
 
     def selectedGroups(self):
         """The selected change-group segments, in the order they are reported.

@@ -30,16 +30,17 @@ EMPTY = ('', '', '', '', '', [], False, False)
 
 
 def fill(segment):
-    """Put a full set of valid content into every content widget."""
-    segment.wind.setText(CONTENT['wind'])
-    segment.gust.setText(CONTENT['gust'])
-    segment.vis.setText(CONTENT['vis'])
-    segment.weather.setCurrentText(CONTENT['weather'])
-    segment.weatherWithIntensity.setCurrentText(CONTENT['weatherWithIntensity'])
-    segment.cloud1.setText(CONTENT['cloud1'])
-    segment.cloud2.setText(CONTENT['cloud2'])
-    segment.cb.setText(CONTENT['cb'])
-    segment.collect()
+    """Put a full set of valid content into every content slice."""
+    segment.pipeline.edit({
+        'wind': CONTENT['wind'],
+        'gust': CONTENT['gust'],
+        'visibility': CONTENT['vis'],
+        'weather': CONTENT['weather'],
+        'weatherWithIntensity': CONTENT['weatherWithIntensity'],
+        'cloud1': CONTENT['cloud1'],
+        'cloud2': CONTENT['cloud2'],
+        'cb': CONTENT['cb'],
+    })
 
 
 def open_header(editor):
@@ -58,14 +59,15 @@ def open_header(editor):
 def fill_without_temperature(editor):
     """Everything the primary segment needs, the temperature groups left alone."""
     primary = open_header(editor)
-    primary.wind.setText('24008')
-    primary.gust.setText('15')
-    primary.vis.setText('9999')
-    primary.weather.setCurrentText('RA')
-    primary.cloud1.setText('SCT020')
-    primary.cloud2.setText('BKN040')
-    primary.cb.setText('BKN030')
-    primary.collect()
+    primary.pipeline.edit({
+        'wind': '24008',
+        'gust': '15',
+        'visibility': '9999',
+        'weather': 'RA',
+        'cloud1': 'SCT020',
+        'cloud2': 'BKN040',
+        'cb': 'BKN030',
+    })
     return primary
 
 
@@ -140,7 +142,6 @@ class TestTafEditor:
         primary = editor.primary
         primary.setDate()
         primary.amd.click()
-        primary.collect()
 
         # Empty database: no amendment this period, so the first one is AAA
         assert primary.sequence.text() == 'AAA'
@@ -157,23 +158,27 @@ class TestTafEditor:
 
         assert primary.state.modifier == 'AMD'
 
-    def test_a_field_that_never_collected_is_read_before_the_commit(self, editor):
-        """A widget whose signal never fired (blocked here, missing wiring in
-        the field) must not vanish from the message.
-
-        The commit entry collects before it judges, so the text the report is
-        built from is what is on screen. Whether the whole form is then
-        acceptable is a separate question, proved by the temperature tests.
-        """
+    def test_commit_composes_from_state_without_collect_or_values(self, editor, frozen_time):
+        """With widget events closed into the pipeline, collect() and
+        values() are gone and commit() validates/composes from state only."""
         primary = fill_without_temperature(editor)
+        for temperature, value, time in zip(primary.temperatures, ('12', 'M03'), ('1012', '1015')):
+            temperature.temp.setText(value)
+            temperature.temp.textEdited.emit(value)
+            temperature.tempTime.setText(time)
+            temperature.tempTime.textEdited.emit(time)
 
         with QSignalBlocker(primary.wind):
             primary.wind.setText('09010')
 
+        emitted = []
+        editor.finished.connect(emitted.append)
         editor.submitted.emit()
 
-        assert primary.state.wind == '09010'
-        assert '09010' in primary.message()
+        assert primary.state.wind == '24008'
+        assert len(emitted) == 1
+        assert '24008G15MPS' in emitted[0].text
+        assert '09010' not in emitted[0].text
 
     def test_normal_is_the_absence_of_a_marker(self, editor):
         # NORMAL is not a fifth value next to AMD/COR/CNL: it is the lack of a
@@ -187,7 +192,6 @@ class TestTafEditor:
         primary = editor.primary
         primary.setDate()
         primary.cnl.click()
-        primary.collect()
 
         assert editor.isCancelMode()
         assert all(not c.isEnabled() for c in primary.groupCheckboxs)
@@ -237,8 +241,9 @@ class TestTafEditor:
         # joins `clouds` as a whole entry marked by its 'CB' suffix
         primary = editor.primary
         primary.cloud1.setText('SCT020')
+        primary.cloud1.textEdited.emit('SCT020')
         primary.cb.setText('SCT020')
-        primary.collect()
+        primary.cb.textEdited.emit('SCT020')
 
         primary.validate()
 
@@ -251,7 +256,7 @@ class TestTafEditor:
         # through textChanged, so the commit must run that derivation first.
         primary = open_header(editor)
         primary.gust.setText('15')
-        primary.collect()
+        primary.gust.textEdited.emit('15')
 
         with QSignalBlocker(primary.wind):
             primary.wind.setText('00000')
@@ -388,7 +393,9 @@ class TestTafTemperatureIsRequired:
     def test_one_temperature_group_is_not_enough(self, editor):
         primary = fill_without_temperature(editor)
         primary.temperatures[0].temp.setText('12')
+        primary.temperatures[0].temp.textEdited.emit('12')
         primary.temperatures[0].tempTime.setText('1012')
+        primary.temperatures[0].tempTime.textEdited.emit('1012')
 
         assert editor.presenter.hasAcceptableInput() is False
 
@@ -487,7 +494,7 @@ class TestTafPeriodReanchor:
         start, end = primary.state.durations
         period = '{:02d}{:02d}/{:02d}{:02d}'.format(start.day, start.hour, end.day, end.hour)
         group.period.setText(period)
-        group.collect()          # a programmatic fill is read by collect()
+        group.period.textEdited.emit(period)
         assert group.state.durations is not None
 
         # The slot asks the operator first, then steps the draft and refills the
@@ -616,13 +623,13 @@ class TestTafTemperatureNotifications:
 
         first, second = primary.temperatures[:2]
         first.tempTime.setText(instant)
-        first.collect()
+        first.tempTime.textEdited.emit(instant)
         first.tempTime.editingFinished.emit()
         assert seen == []
 
         # The same instant as the first group: a TX and a TN never coincide.
         second.tempTime.setText(instant)
-        second.collect()
+        second.tempTime.textEdited.emit(instant)
         second.tempTime.editingFinished.emit()
 
         assert seen == ['The time of temperature is not correct']
@@ -671,16 +678,16 @@ class TestTafApplyState:
         assert primary.state.visibility == '4000'
         assert primary.state.clouds == ['FEW010']
 
-    def test_apply_state_is_the_inverse_of_collect(self, editor):
+    def test_populate_is_idempotent(self, editor):
         for segment in editor.segments():
             fill(segment)
-            segment.collect()
-            before = read_state(segment)
+            beforeState = read_state(segment)
+            beforeWidgets = read_widgets(segment)
 
             segment.populate()
-            segment.collect()
 
-            assert read_state(segment) == before
+            assert read_state(segment) == beforeState
+            assert read_widgets(segment) == beforeWidgets
 
     def test_clear_empties_every_content_widget_and_the_state(self, editor):
         for segment in editor.segments():
@@ -692,8 +699,6 @@ class TestTafApplyState:
             assert read_widgets(segment) == ('',) * 9
             assert not segment.cavok.isChecked()
             assert not segment.nsc.isChecked()
-
-            segment.collect()
             assert read_state(segment) == EMPTY
 
     def test_clear_twice_changes_nothing(self, editor):
@@ -724,7 +729,7 @@ class TestTafApplyState:
         assert primary.state.period == ''
         assert primary.date.text() == '101200'   # the clock owns the date
 
-        editor.presenter.updateHeader()
+        editor.presenter.updateHeader(editor.draft.primary.modifier)
 
         assert primary.period.text() == period
         assert primary.state.durations is not None
@@ -786,7 +791,6 @@ class TestTafPeriodClearsTheForm:
         """A period on screen and every content widget filled."""
         primary = open_header(editor)
         fill(primary)
-        primary.collect()
         return primary
 
     def test_a_click_on_the_radio_already_on_keeps_the_form(self, editor):
@@ -853,7 +857,6 @@ class TestTafPeriodClearsTheForm:
         primary = self.start_filled(editor)
         primary.amd.click()
         fill(primary)
-        primary.collect()
         widgets = read_widgets(primary)
 
         primary.amd.click()
@@ -899,7 +902,7 @@ class TestTafPeriodClearsTheForm:
         editor.draft.prev()
         primary = editor.primary
 
-        editor.presenter.updateHeader()
+        editor.presenter.updateHeader(editor.draft.primary.modifier)
 
         assert editor.draft.isBackdated()
         assert primary.period.text()
@@ -915,7 +918,6 @@ class TestTafPeriodClearsTheForm:
         primary = self.start_filled(editor)
         primary.amd.click()
         fill(primary)
-        primary.collect()
         period = primary.period.text()
         widgets = read_widgets(primary)
         assert primary.sequence.text() == 'AAA'
@@ -976,23 +978,25 @@ class TestTafFormDecoupling:
     def test_notifications_flow_through_notified_signal_to_editor_area(self, editor, frozen_time):
         primary = open_header(editor)
         primary.wind.setText('24008')
+        primary.wind.textEdited.emit('24008')
         primary.gust.setText('10')
-        primary.collect()
+        primary.gust.textEdited.emit('10')
         primary.gust.editingFinished.emit()
         assert editor.notificationArea.text() == 'Gust speed must be greater than wind speed by at least 5'
 
         primary.becmg1Checkbox.click()
         editor.becmg1.wind.setText('24008')
+        editor.becmg1.wind.textEdited.emit('24008')
         editor.becmg1.gust.setText('10')
-        editor.becmg1.collect()
+        editor.becmg1.gust.textEdited.emit('10')
         editor.becmg1.gust.editingFinished.emit()
         assert editor.notificationArea.text() == 'Gust speed must be greater than wind speed by at least 5'
 
         end = primary.state.durations[1]
         start = end - datetime.timedelta(hours=2)
-        editor.becmg1.period.setText('{:02d}{:02d}/{:02d}{:02d}'.format(
-            start.day, start.hour, end.day, end.hour))
-        editor.becmg1.collect()
+        period = '{:02d}{:02d}/{:02d}{:02d}'.format(start.day, start.hour, end.day, end.hour)
+        editor.becmg1.period.setText(period)
+        editor.becmg1.period.textEdited.emit(period)
         editor.becmg1.period.editingFinished.emit()
         assert editor.becmg1.period.text() == ''
         assert editor.notificationArea.text() == 'End time of change group is not correct'
@@ -1040,13 +1044,15 @@ class TestTafFormDecoupling:
         start = primary.state.durations[0]
         p1_start = start + datetime.timedelta(hours=1)
         p1_end = start + datetime.timedelta(hours=3)
-        editor.becmg1.period.setText('{:02d}{:02d}/{:02d}{:02d}'.format(
-            p1_start.day, p1_start.hour, p1_end.day, p1_end.hour))
+        p1 = '{:02d}{:02d}/{:02d}{:02d}'.format(p1_start.day, p1_start.hour, p1_end.day, p1_end.hour)
+        editor.becmg1.period.setText(p1)
+        editor.becmg1.period.textEdited.emit(p1)
 
         p2_start = start + datetime.timedelta(hours=2)
         p2_end = start + datetime.timedelta(hours=4)
-        editor.becmg2.period.setText('{:02d}{:02d}/{:02d}{:02d}'.format(
-            p2_start.day, p2_start.hour, p2_end.day, p2_end.hour))
+        p2 = '{:02d}{:02d}/{:02d}{:02d}'.format(p2_start.day, p2_start.hour, p2_end.day, p2_end.hour)
+        editor.becmg2.period.setText(p2)
+        editor.becmg2.period.textEdited.emit(p2)
 
         editor.submitted.emit()
         assert editor.notificationArea.text() == 'Change group time is overlap'
@@ -1059,23 +1065,25 @@ class TestBaseSegmentPipeline:
         primary = fill_without_temperature(editor)
 
         primary.gust.setText('10')
-        primary.collect()
+        primary.gust.textEdited.emit('10')
         primary.gust.editingFinished.emit()
         assert primary.gust.text() == ''
         assert primary.state.gust == ''
         assert editor.notificationArea.text() == 'Gust speed must be greater than wind speed by at least 5'
 
         primary.weather.setCurrentText('TS')
+        primary.weather.activated[str].emit('TS')
         primary.weatherWithIntensity.setCurrentText('-TSRA')
-        primary.collect()
+        primary.weatherWithIntensity.activated[str].emit('-TSRA')
         primary.weather.lineEdit().editingFinished.emit()
         assert primary.weather.currentText() == ''
         assert primary.state.weather == ''
         assert editor.notificationArea.text() == 'Weather phenomena conflict'
 
         primary.cloud1.setText('SCT020')
+        primary.cloud1.textEdited.emit('SCT020')
         primary.cloud2.setText('BKN020')
-        primary.collect()
+        primary.cloud2.textEdited.emit('BKN020')
         primary.validate()
         assert primary.cloud2.text() == ''
         assert primary.cloud1.text() == 'SCT020'
@@ -1086,7 +1094,7 @@ class TestBaseSegmentPipeline:
         editor.primary.becmg1Checkbox.click()
         group = editor.becmg1
         group.weatherWithIntensity.setCurrentText('-RA')
-        group.collect()
+        group.weatherWithIntensity.activated[str].emit('-RA')
 
         group.weather.activated[str].emit('NSW')
 

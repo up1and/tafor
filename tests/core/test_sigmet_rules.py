@@ -128,9 +128,9 @@ class TestSigmetPartRules:
         observationRules(state, previous, {'comeFrom'}, 'user')
         assert state.observedTime == ''
 
-        # collect preserves manual values
+        # Editing observedTime directly preserves manual values
         state = _generalState(comeFrom='OBS', observedTime='0750')
-        observationRules(state, state.snapshot(), {'comeFrom', 'observedTime'}, 'collect')
+        observationRules(state, state.snapshot(), {'comeFrom', 'observedTime'}, 'user')
         assert state.observedTime == '0750'
 
     def test_forecast_rules_sync_and_clear_on_overlap(self):

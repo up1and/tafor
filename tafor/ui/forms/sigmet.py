@@ -138,27 +138,13 @@ class BaseSigmet(QWidget):
             'endingTime': endingTime.strftime('%d%H%M'),
         }, target=self.state.header, source='seed', force=True)
 
-    def headerBindings(self):
-        """Pairs of ``(widget, fieldName)`` mapped onto ``self.state.header``."""
-        return [
-            (self.sequence, 'sequence'),
-            (self.beginningTime, 'beginningTime'),
-            (self.endingTime, 'endingTime'),
-        ]
-
     def bindings(self):
-        """Pairs of ``(widget, fieldName)`` mapped onto ``self.state``."""
-        return [binding for part in self.parts for binding in part.bindings()]
-
-    def fields(self):
-        """Every input widget whose value feeds the state, the parts' included."""
-        return [widget for widget, _ in self.headerBindings() + self.bindings()]
-
-    def values(self):
-        data = {}
-        for part in self.parts:
-            data.update(part.values())
-        return data
+        """Bindings mapped onto ``self.state.header`` or ``self.state``."""
+        return [
+            (self.sequence, 'sequence', self.state.header),
+            (self.beginningTime, 'beginningTime', self.state.header),
+            (self.endingTime, 'endingTime', self.state.header),
+        ] + [binding for part in self.parts for binding in part.bindings()]
 
     def editText(self, field, line, text, *, target=None):
         upper = text.upper()
@@ -184,14 +170,12 @@ class BaseSigmet(QWidget):
             lambda: self.finishText('endingTime', self.endingTime, scope='period', target=self.state.header)
         )
 
-        for widget, field in self.headerBindings():
-            widget.textEdited.connect(
-                lambda text, f=field, w=widget: self.editText(f, w, text, target=self.state.header)
-            )
-
-        for widget, field in self.bindings():
+        for widget, field, *rest in self.bindings():
+            target = rest[0] if rest else None
             if isinstance(widget, QLineEdit):
-                widget.textEdited.connect(lambda text, f=field, w=widget: self.editText(f, w, text))
+                widget.textEdited.connect(
+                    lambda text, f=field, w=widget, t=target: self.editText(f, w, text, target=t)
+                )
             elif isinstance(widget, QComboBox):
                 widget.activated[int].connect(lambda index, f=field, w=widget: self.editCombo(f, w, index))
             else:
@@ -219,12 +203,6 @@ class BaseSigmet(QWidget):
                 return (patch, errors)
 
         return ({}, [])
-
-    def collect(self):
-        self.state.header.sequence = self.sequence.text()
-        self.state.header.beginningTime = self.beginningTime.text()
-        self.state.header.endingTime = self.endingTime.text()
-        self.pipeline.sync(patch=self.values(), source='collect', derive=True, changed=False)
 
     def validate(self):
         self.pipeline.validate('period', target=self.state.header)
@@ -266,7 +244,7 @@ class BaseSigmet(QWidget):
         return validDuration(self.designator())
 
     def populate(self, state=None):
-        """Write the header fields back from the state, the inverse of collect()."""
+        """Write the header fields back from the state."""
         if state is None:
             self.pipeline.sync()
             return
@@ -318,9 +296,6 @@ class SigmetPart:
     def bindings(self):
         return []
 
-    def values(self):
-        return {}
-
     def populate(self, state=None):
         pass
 
@@ -352,13 +327,6 @@ class FlightLevelPart(SigmetPart):
             (self.top, 'flightLevelTop'),
             (self.format, 'flightLevelFormat'),
         ]
-
-    def values(self):
-        return {
-            'flightLevelFormat': self.format.currentText(),
-            'flightLevelBase': self.base.text(),
-            'flightLevelTop': self.top.text(),
-        }
 
     def populate(self, state=None):
         if state is None:
@@ -415,12 +383,6 @@ class MovementPart(SigmetPart):
     def bindings(self):
         return [(self.speed, 'speed'), (self.direction, 'direction')]
 
-    def values(self):
-        return {
-            'direction': self.direction.currentText(),
-            'speed': self.speed.text(),
-        }
-
     def populate(self, state=None):
         if state is None:
             state = self.widget.state
@@ -445,12 +407,6 @@ class ObservationPart(SigmetPart):
 
     def bindings(self):
         return [(self.observedTime, 'observedTime'), (self.comeFrom, 'comeFrom')]
-
-    def values(self):
-        return {
-            'comeFrom': self.comeFrom.currentText(),
-            'observedTime': self.observedTime.text(),
-        }
 
     def populate(self, state=None):
         if state is None:
@@ -480,12 +436,6 @@ class ForecastPart(SigmetPart):
 
     def bindings(self):
         return [(self.forecastTime, 'forecastTime')]
-
-    def values(self):
-        return {
-            'forecastTime': self.forecastTime.text(),
-            'hasForecast': self.widget.state.hasForecast,
-        }
 
     def populate(self, state=None):
         if state is None:
@@ -824,15 +774,6 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
             (self.intensityChange, 'intensityChange'),
         ]
 
-    def values(self):
-        values = super().values()
-        values.update({
-            'description': self.description.currentText(),
-            'phenomenon': self.phenomenon.currentText(),
-            'intensityChange': self.intensityChange.currentText(),
-        })
-        return values
-
     def populate(self, state=None):
         if state is None:
             self.pipeline.sync()
@@ -911,22 +852,6 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
             (self.top, 'top'),
             (self.intensityChange, 'intensityChange'),
         ]
-
-    def values(self):
-        values = super().values()
-        values.update({
-            'phenomenon': self.phenomenon.currentText(),
-            'name': self.name.text(),
-            'currentLatitude': self.currentLatitude.text(),
-            'currentLongitude': self.currentLongitude.text(),
-            'forecastLatitude': self.forecastLatitude.text(),
-            'forecastLongitude': self.forecastLongitude.text(),
-            'radius': self.radius.text(),
-            'top': self.top.text(),
-            'intensityChange': self.intensityChange.currentText(),
-            'mode': self.state.mode,
-        })
-        return values
 
     def populate(self, state=None):
         if state is None:
@@ -1064,19 +989,6 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
             (self.intensityChange, 'intensityChange'),
         ]
 
-    def values(self):
-        values = super().values()
-        phenomenon = self.phenomenon.currentText()
-        values.update({
-            'phenomenon': phenomenon,
-            'name': self.name.text(),
-            'currentLatitude': self.currentLatitude.text(),
-            'currentLongitude': self.currentLongitude.text(),
-            'intensityChange': self.intensityChange.currentText(),
-            'isEruption': phenomenon == 'ERUPTION',
-        })
-        return values
-
     def populate(self, state=None):
         if state is None:
             self.pipeline.sync()
@@ -1206,19 +1118,6 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
             (self.cancelSequence.lineEdit(), 'cancelSequence'),
         ]
 
-    def values(self):
-        values = super().values()
-        index = self.cancelSequence.currentIndex()
-        text = self.cancelSequence.currentText()
-        matchedIndex = index if 0 <= index < self.cancelSequence.count() and self.cancelSequence.itemText(index) == text else None
-        values.update({
-            'cancelIndex': matchedIndex,
-            'cancelSequence': text,
-            'cancelBeginningTime': self.cancelBeginningTime.text(),
-            'cancelEndingTime': self.cancelEndingTime.text(),
-        })
-        return values
-
     def populate(self, state=None):
         if state is None:
             self.pipeline.sync()
@@ -1302,11 +1201,6 @@ class SigmetCustom(BaseSigmet, Ui_sigmet_custom.Ui_Editor):
     def bindSignal(self):
         super().bindSignal()
         self.text.textChanged.connect(lambda: self.pipeline.edit({'text': self.text.toPlainText()}))
-
-    def values(self):
-        values = super().values()
-        values['text'] = self.text.toPlainText()
-        return values
 
     def populate(self, state=None):
         if state is None:

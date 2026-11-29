@@ -125,7 +125,6 @@ class TestSigmetGeneral:
         assert general.state.durations is None
 
     def test_validate_period_accepts_the_suggested_period(self, general):
-        general.collect()
         general.validate()
 
         assert general.beginningTime.text()
@@ -133,9 +132,10 @@ class TestSigmetGeneral:
 
     def test_validate_period_clears_end_before_start(self, general):
         general.beginningTime.setText('100800')
+        general.beginningTime.textEdited.emit('100800')
         general.endingTime.setText('100800')
+        general.endingTime.textEdited.emit('100800')
 
-        general.collect()
         general.validate()
 
         assert general.endingTime.text() == ''
@@ -143,9 +143,10 @@ class TestSigmetGeneral:
     def test_validate_period_too_long_clears_the_ending_time(self, general):
         # four hours is the editor's span; '102300' overshoots it
         general.beginningTime.setText('100800')
+        general.beginningTime.textEdited.emit('100800')
         general.endingTime.setText('102300')
+        general.endingTime.textEdited.emit('102300')
 
-        general.collect()
         general.validate()
 
         assert general.endingTime.text() == ''
@@ -155,18 +156,20 @@ class TestSigmetGeneral:
         seen = []
         general.notified.connect(seen.append)
         general.beginningTime.setText('100800')
+        general.beginningTime.textEdited.emit('100800')
         general.endingTime.setText('102300')
+        general.endingTime.textEdited.emit('102300')
 
-        general.collect()
         general.validate()
 
         assert seen == ['Valid period more than the permitted hours']
 
     def test_validate_period_clears_far_future_start(self, general):
         general.beginningTime.setText('200800')
+        general.beginningTime.textEdited.emit('200800')
         general.endingTime.setText('201400')
+        general.endingTime.textEdited.emit('201400')
 
-        general.collect()
         general.validate()
 
         assert general.beginningTime.text() == ''

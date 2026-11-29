@@ -85,27 +85,7 @@ class BaseSegment(QWidget):
             changed=self.contentChanged.emit,
         )
 
-    def values(self):
-        values = {
-            'wind': self.wind.text(),
-            'gust': self.gust.text(),
-            'visibility': self.vis.text(),
-            'weather': self.weather.currentText(),
-            'weatherWithIntensity': self.weatherWithIntensity.currentText(),
-            'cloud1': self.cloud1.text(),
-            'cloud2': self.cloud2.text(),
-            'cloud3': self.cloud3.text(),
-            'cb': self.cb.text(),
-        }
-        if hasattr(self, 'cavok'):
-            values['isCavok'] = self.cavok.isChecked()
-            values['isNsc'] = self.nsc.isChecked()
-        else:
-            values['isCavok'] = False
-            values['isNsc'] = False
-        return values
-
-    def fields(self):
+    def bindings(self):
         return [
             (self.wind, 'wind'),
             (self.gust, 'gust'),
@@ -139,7 +119,7 @@ class BaseSegment(QWidget):
         self.pipeline.validate(field)
 
     def bindSignal(self):
-        for widget, field in self.fields():
+        for widget, field in self.bindings():
             if isinstance(widget, QComboBox):
                 line = widget.lineEdit()
                 line.textEdited.connect(lambda text, f=field, w=line: self.editText(f, w, text))
@@ -164,10 +144,6 @@ class BaseSegment(QWidget):
             ('cb', self.cb),
         ):
             line.editingFinished.connect(lambda f=field, w=line: self.finishText(f, w))
-
-    def collect(self):
-        """Read the widgets into the state and re-run segment rules."""
-        self.pipeline.sync(patch=self.values(), source='collect', derive=True, changed=False)
 
     def populate(self, state=None, active=True):
         """Render ``state`` (or current state when omitted) back into the widgets."""
@@ -217,7 +193,7 @@ class BaseSegment(QWidget):
         if self.cloud1Label.text() != label:
             self.cloud1Label.setText(label)
 
-        for widget, _ in BaseSegment.fields(self):
+        for widget, _ in BaseSegment.bindings(self):
             coloredText(widget)
 
     def setupPeriodPlaceholder(self):
@@ -377,14 +353,6 @@ class TemperatureGroup(QWidget):
             line.textEdited.connect(lambda text, f=field, w=line: self.editText(f, w, text))
             line.editingFinished.connect(lambda f=field, w=line: self.finishText(f, w))
 
-    def collect(self):
-        self.pipeline.sync(
-            patch={'value': self.temp.text(), 'time': self.tempTime.text()},
-            source='collect',
-            derive=True,
-            changed=False,
-        )
-
     def setupValidator(self):
         temperature = QRegExpValidator(QRegExp(self.patterns.temperature, Qt.CaseInsensitive))
         self.temp.setValidator(temperature)
@@ -521,14 +489,6 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         self.setOrder()
         self.populate(self.state)
 
-    def values(self):
-        values = super().values()
-        values.update({
-            'date': self.date.text(),
-            'sequence': self.sequence.text(),
-        })
-        return values
-
     def setHeader(self, period, modifier, sequence):
         self.setSequenceValidator(modifier)
         self.pipeline.edit(
@@ -536,11 +496,6 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
             source='header',
             force=True,
         )
-
-    def collect(self):
-        super().collect()
-        for t in self.temperatures:
-            t.collect()
 
     @property
     def modifier(self):
@@ -588,8 +543,8 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         date = QRegExpValidator(QRegExp(self.patterns.date))
         self.date.setValidator(date)
 
-    def fields(self):
-        return super().fields() + [
+    def bindings(self):
+        return super().bindings() + [
             (self.date, 'date'),
             (self.sequence, 'sequence'),
         ]
@@ -711,19 +666,14 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
                 autoComplete=self.conf.autoCompletionGroupTime,
                 parseWindow=self.durations,
             )
-        if 'period' in changed or source == 'collect':
+        if 'period' in changed:
             state.durations = self.durations(state.period)
-
-    def values(self):
-        values = super().values()
-        values['period'] = self.period.text()
-        return values
 
     def clearPeriod(self):
         self.pipeline.edit({'period': ''}, source='validate', force=True)
 
-    def fields(self):
-        return super().fields() + [(self.period, 'period')]
+    def bindings(self):
+        return super().bindings() + [(self.period, 'period')]
 
     def durations(self, text=None):
         """The window this period spells, against the primary's base time."""
@@ -773,7 +723,7 @@ class TafFmSegment(TafGroupSegment):
 
     def rules(self, state, previous, changed, source):
         segmentRules(state, previous, changed, source)
-        if 'period' in changed or source == 'collect':
+        if 'period' in changed:
             state.durations = self.durations(state.period)
 
     def setupValidator(self):
@@ -821,20 +771,8 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
         self.bindSignal()
         self.populate(self.state)
 
-    def values(self):
-        values = super().values()
-        values.update({
-            'isNosig': self.nosig.isChecked(),
-            'indicator': 'BECMG' if self.becmg.isChecked() else 'TEMPO',
-            'atChecked': self.at.isChecked(),
-            'fmChecked': self.fm.isChecked(),
-            'tlChecked': self.tl.isChecked(),
-            'period': self.period.text(),
-        })
-        return values
-
-    def fields(self):
-        return super().fields() + [(self.period, 'period')]
+    def bindings(self):
+        return super().bindings() + [(self.period, 'period')]
 
     def toggles(self):
         return super().toggles() + [

@@ -34,7 +34,6 @@ class TrendPresenter:
         self.view.setNextEnabled(self.hasAcceptableInput())
 
     def commit(self):
-        self.view.trend.collect()
         self.view.trend.validate()
 
         if self.hasAcceptableInput():

@@ -25,7 +25,7 @@ def movementRules(state, previous, changed, source):
 
 def observationRules(state, previous, changed, source):
     """Synchronize observed/forecast time against validity beginning time."""
-    if source == 'collect' or 'observedTime' in changed:
+    if 'observedTime' in changed:
         return
 
     if 'comeFrom' not in changed and 'beginningTime' not in changed:
@@ -48,7 +48,7 @@ def forecastRules(state, previous, changed, source, *, hasDurations=True):
         state.forecastTime = ''
         return
 
-    if source == 'collect' or 'forecastTime' in changed:
+    if 'forecastTime' in changed:
         return
 
     if 'hasForecast' in changed or 'endingTime' in changed:
@@ -139,7 +139,7 @@ def customRules(state, previous, changed, source):
 
 def cancelRules(state, previous, changed, source, *, resolveValid, adjustBeginning):
     """Derive cancelled period and adjusted header validity times."""
-    if source in ('collect', 'clear', 'init'):
+    if source in ('clear', 'init'):
         return
 
     if ('cancelIndex' in changed or 'cancelSequence' in changed) and not (
