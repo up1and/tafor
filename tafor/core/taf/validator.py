@@ -343,6 +343,9 @@ class TrendFormValidator:
         delta = datetime.timedelta(hours=2, minutes=30)
         periods = [parseTime(text, basetime=now) for text in value.split('/')]
 
+        if None in periods:
+            return TrendFormValidator.TREND_TIME_INVALID
+
         if len(periods) == 2:
             if periods[1] <= periods[0]:
                 periods[1] = periods[1] + datetime.timedelta(days=1)

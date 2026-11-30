@@ -1,6 +1,7 @@
 import datetime
 
 import pytest
+from PyQt5.QtCore import Qt
 
 from tafor.core.repositories import MessageRepository
 from tafor.ui.dialogs import TrendEditor, TrendSender
@@ -34,6 +35,54 @@ class TestTrendEditor:
     def test_construct(self, editor):
         assert editor.trend.state is editor.presenter.draft.state
         assert not editor.nextButton.isEnabled()
+
+    def test_ctrl_enter_respects_the_next_button(self, editor, qtbot):
+        # Ctrl+Enter is the keyboard form of Next, so it has to obey the same
+        # gate. A half-typed period leaves the button disabled; submitting past
+        # that point validated a report the editor was never willing to send.
+        trend = editor.trend
+        trend.becmg.click()
+        trend.cavok.click()
+        trend.at.click()
+
+        committed = []
+        validate = trend.validate
+        trend.validate = lambda: committed.append(trend.state.period)
+
+        trend.period.setText('043')
+        trend.period.textEdited.emit('043')
+        editor.presenter.updateNextButton()
+        assert not editor.nextButton.isEnabled()
+        qtbot.keyClick(trend.period, Qt.Key_Return, Qt.ControlModifier)
+        assert committed == []
+
+        trend.period.setText(futurePeriod())
+        trend.period.textEdited.emit(trend.period.text())
+        editor.presenter.updateNextButton()
+        assert editor.nextButton.isEnabled()
+        qtbot.keyClick(trend.period, Qt.Key_Return, Qt.ControlModifier)
+        assert committed == [trend.state.period]
+
+        trend.validate = validate
+
+    def test_half_typed_period_is_not_an_error(self, editor):
+        # A partial group is not wrong yet, it is simply not a value. The field
+        # keeps what was typed and nothing is reported; only a complete group
+        # that fails the window check is an error.
+        trend = editor.trend
+        trend.becmg.click()
+        trend.cavok.click()
+        trend.at.click()
+
+        for partial in ('0', '04', '043'):
+            trend.period.setText(partial)
+            trend.period.textEdited.emit(partial)
+            assert trend.check('period') == ({}, [])
+            assert trend.state.period == partial
+
+        trend.period.setText('0000')
+        trend.period.textEdited.emit('0000')
+        assert trend.state.period == '0000'
 
     def test_nosig(self, editor):
         editor.trend.nosig.click()

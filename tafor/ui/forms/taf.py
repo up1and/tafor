@@ -850,9 +850,11 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
         if scope == 'period':
             if not self.isPeriodActive():
                 return ({}, [])
-            rawPeriod = self.state.period
+            period = self.state.period
+            if period and not self.state.isFieldAcceptable('period', period):
+                return ({}, [])
             formatted = formatTrendPeriod(
-                rawPeriod,
+                period,
                 atChecked=self.state.atChecked,
                 fmChecked=self.state.fmChecked,
                 tlChecked=self.state.tlChecked,
@@ -860,7 +862,7 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
             error = TrendFormValidator.checkPeriod(formatted, now=utcnow())
             if error:
                 return ({'period': ''}, [_translate(error)])
-            if formatted != rawPeriod:
+            if formatted != period:
                 return ({'period': formatted}, [])
             return ({}, [])
 

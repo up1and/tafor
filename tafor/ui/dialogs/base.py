@@ -74,7 +74,11 @@ class BaseEditor(QDialog):
 
     def keyPressEvent(self, event):
         if event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_Return:
-            self.submitted.emit()
+            # Route through the button instead of emitting directly
+            self.nextButton.click()
+            return
+
+        super().keyPressEvent(event)
 
     def showEvent(self, event):
         if self.editorName and not self.conf.checkCompleteness(self.editorName):

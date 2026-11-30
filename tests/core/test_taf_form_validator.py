@@ -462,6 +462,15 @@ class TestTrendFormValidatorPeriod:
         value = '{}/{}'.format(start, end)
         assert TrendFormValidator.checkPeriod(value, now=self.now()) == TrendFormValidator.TREND_TIME_INVALID
 
+    def test_unparseable_group_rejected(self):
+        for value in ('1', '10', '102', '24 00'):
+            assert TrendFormValidator.checkPeriod(value, now=self.now()) == TrendFormValidator.TREND_TIME_INVALID
+
+    def test_unparseable_span_rejected(self):
+        start = (self.now() + datetime.timedelta(minutes=10)).strftime('%H%M')
+        for value in (start + '/1', start + '/10'):
+            assert TrendFormValidator.checkPeriod(value, now=self.now()) == TrendFormValidator.TREND_TIME_INVALID
+
 
 if __name__ == '__main__':
     import pytest
