@@ -116,6 +116,23 @@ class BufferHandler(logging.Handler):
 logBuffer = LogBuffer()
 
 
+def fileHandler(name, level):
+    """The rotating file next to the application, or None if it cannot open."""
+    formatter = Formatter('[%(asctime)s] %(levelname)s [%(name)s] %(message)s')
+    try:
+        directory = os.path.join(root, 'logs')
+        os.makedirs(directory, exist_ok=True)
+        handler = RotatingFileHandler(
+            os.path.join(directory, '{}.log'.format(name)),
+            maxBytes=1024*1024, backupCount=5, encoding='utf-8')
+    except OSError:
+        return
+
+    handler.setLevel(level)
+    handler.setFormatter(formatter)
+    return handler
+
+
 def setupLogging(debug=False, name='tafor'):
     """Configure console, rotating file, and in-memory ring logging handlers."""
     logger = logging.getLogger(name)
@@ -123,19 +140,11 @@ def setupLogging(debug=False, name='tafor'):
         return
 
     logLevel = logging.DEBUG if debug else logging.INFO
-    formatter = logging.Formatter('[%(asctime)s] %(levelname)s [%(name)s] %(message)s')
-
-    directory = os.path.join(root, 'logs')
-    os.makedirs(directory, exist_ok=True)
-    filename = os.path.join(directory, '{}.log'.format(name))
+    formatter = Formatter('[%(asctime)s] %(levelname)s [%(name)s] %(message)s')
 
     ch = logging.StreamHandler(sys.stdout)
     ch.setLevel(logging.DEBUG)
     ch.setFormatter(formatter)
-
-    fh = RotatingFileHandler(filename, maxBytes=1024*1024, backupCount=5, encoding='utf-8')
-    fh.setLevel(logLevel)
-    fh.setFormatter(formatter)
 
     # The panel reads records, not the file: one more sink on the same
     # logger, at the same level, so what it shows is what was written.
@@ -144,5 +153,12 @@ def setupLogging(debug=False, name='tafor'):
 
     logger.setLevel(logLevel)
     logger.addHandler(ch)
-    logger.addHandler(fh)
     logger.addHandler(bh)
+
+    fh = fileHandler(name, logLevel)
+    if fh is not None:
+        logger.addHandler(fh)
+    else:
+        # Goes to the ring: nothing on disk will say this run left no file.
+        logger.warning('Cannot write to %s, logging to the console only',
+                       os.path.join(root, 'logs'))

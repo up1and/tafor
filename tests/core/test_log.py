@@ -262,3 +262,88 @@ class TestSetupLogging:
             for handler in list(logger.handlers):
                 handler.close()
             logger.handlers.clear()
+
+    def test_the_log_folder_is_created_when_it_does_not_exist(self, monkeypatch, tmp_path):
+        """A portable install ships without logs/, so setup makes it."""
+        monkeypatch.setattr(log_module, 'root', str(tmp_path))
+        monkeypatch.setattr(log_module, 'logBuffer', LogBuffer())
+        assert not (tmp_path / 'logs').exists()
+
+        name = 'tafor.test.setup.creates'
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = False
+        try:
+            setupLogging(name=name)
+
+            assert (tmp_path / 'logs' / '{}.log'.format(name)).is_file()
+        finally:
+            for handler in list(logger.handlers):
+                handler.close()
+            logger.handlers.clear()
+
+    def test_the_file_handler_is_none_when_the_folder_cannot_be_made(self, monkeypatch, tmp_path):
+        """One question, one answer: the handler, or None in its place."""
+        monkeypatch.setattr(log_module, 'root', str(tmp_path))
+        (tmp_path / 'logs').write_text('a file where the folder should be')
+
+        assert log_module.fileHandler('tafor.test.file', logging.INFO) is None
+
+    def test_the_file_handler_carries_the_level_and_format(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(log_module, 'root', str(tmp_path))
+
+        handler = log_module.fileHandler('tafor.test.file', logging.DEBUG)
+        try:
+            assert handler.level == logging.DEBUG
+            assert handler.encoding == 'utf-8'
+            assert handler.formatter._fmt.startswith('[%(asctime)s]')
+        finally:
+            handler.close()
+
+    def test_an_unwritable_install_directory_still_starts(self, monkeypatch, tmp_path):
+        """No log file must never mean no application.
+
+        makedirs raises PermissionError when the install directory is read-only
+        -- Program Files, a share, an antivirus holding the folder -- and that
+        used to escape setupLogging before the window existed.
+        """
+        fresh = LogBuffer()
+        monkeypatch.setattr(log_module, 'root', str(tmp_path))
+        monkeypatch.setattr(log_module, 'logBuffer', fresh)
+        (tmp_path / 'logs').write_text('a file where the folder should be')
+
+        name = 'tafor.test.setup.readonly'
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = False
+        try:
+            setupLogging(name=name)
+            logger.info('no file to write')
+
+            assert 'no file to write' in [r.message for r in fresh.records]
+            assert not [h for h in logger.handlers
+                        if isinstance(h, logging.handlers.RotatingFileHandler)]
+        finally:
+            for handler in list(logger.handlers):
+                handler.close()
+            logger.handlers.clear()
+
+    def test_a_missing_log_file_is_reported_through_the_ring(self, monkeypatch, tmp_path):
+        """The panel is the only place left to say the file was given up on."""
+        fresh = LogBuffer()
+        monkeypatch.setattr(log_module, 'root', str(tmp_path))
+        monkeypatch.setattr(log_module, 'logBuffer', fresh)
+        (tmp_path / 'logs').write_text('a file where the folder should be')
+
+        name = 'tafor.test.setup.warns'
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = False
+        try:
+            setupLogging(name=name)
+
+            assert any('logging to the console only' in r.message for r in fresh.records)
+        finally:
+            for handler in list(logger.handlers):
+                handler.close()
+            logger.handlers.clear()
