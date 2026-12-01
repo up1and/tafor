@@ -8,3 +8,14 @@ def basedir():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 root = basedir()
+
+translator = None
+
+def translate(context, text):
+    if translator is None:
+        return text
+    return translator(context, text)
+
+def setTranslator(fn):
+    global translator
+    translator = fn

@@ -2,7 +2,7 @@ import datetime
 
 from tafor.core.models import Trend
 from tafor.core.parsers.metar import MetarParser
-from tafor.core.taf import TafDraft, TafFormValidator, TrendDraft, TrendFormValidator
+from tafor.core.taf import TafDraft, TrendDraft
 from tafor.core.taf.spec import SpecFC, SpecFT24, SpecFT30
 
 
@@ -304,7 +304,7 @@ class TestHeadlessPipelineValidation:
         d = TafDraft(SpecFC, unit='KT', icao='ZUUU', autoComplete=True, now=lambda: FROZEN)
         d.begin(period='1009/1018')
         notified = []
-        d.notified.connect(lambda code, params: notified.append((code, params)))
+        d.notified.connect(notified.append)
 
         d.pipelines['primary'].edit({
             'date': '100800',
@@ -325,11 +325,11 @@ class TestHeadlessPipelineValidation:
 
         d.pipelines[('BECMG', 2)].edit({'period': '1011/1013', 'wind': '32015'})
 
-        issues = d.validate()
-        assert (TafFormValidator.GUST_SPEED_INSUFFICIENT, {}) in issues
-        assert (TafFormValidator.CLOUD_HEIGHT_CONFLICT, {}) in issues
-        assert (TafFormValidator.GROUP_OVERLAP, {}) in issues
-        assert notified == issues
+        messages = d.validate()
+        assert 'Gust speed must be greater than wind speed by at least 5' in messages
+        assert 'Cloud cover with different oktas should not at the same height' in messages
+        assert 'Change group time is overlap' in messages
+        assert notified == messages
         assert d.primary.gust == ''
         assert d.primary.cloud2 == ''
         assert d.groups[('BECMG', 1)].period == ''
@@ -345,14 +345,14 @@ class TestHeadlessPipelineValidation:
     def test_trend_draft_validates_period_without_qt(self):
         d = TrendDraft(now=lambda: FROZEN)
         notified = []
-        d.notified.connect(lambda code, params: notified.append((code, params)))
+        d.notified.connect(notified.append)
 
         d.pipeline.edit({'indicator': 'BECMG', 'isCavok': True, 'atChecked': True})
         d.pipeline.edit({'period': '1400'})
-        issues = d.validate()
+        messages = d.validate()
 
-        assert issues == [(TrendFormValidator.TREND_TIME_INVALID, {})]
-        assert notified == issues
+        assert messages == ['Trend valid time is not correct']
+        assert notified == messages
         assert d.state.period == ''
         assert d.isAcceptable() is False
 

@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from tafor.core.sigmet import SigmetDraft, SigmetFormValidator
+from tafor.core.sigmet import SigmetDraft
 from tafor.core.sigmet.states import (
     SigmetAshState,
     SigmetCancelState,
@@ -206,7 +206,7 @@ class TestHeadlessPipelineValidation:
     def test_sigmet_draft_validates_period_and_flight_level_without_qt(self, frozen_time):
         d = SigmetDraft(fir='YUDD SHANLON FIR', airport='ZJHK', now=lambda: MOMENT)
         notified = []
-        d.notified.connect(lambda code, params: notified.append((code, params)))
+        d.notified.connect(notified.append)
 
         d.pipeline.edit({
             'description': 'EMBD',
@@ -221,12 +221,12 @@ class TestHeadlessPipelineValidation:
             'flightLevelTop': '200',
         })
 
-        issues = d.validate()
-        assert issues == [
-            (SigmetFormValidator.PERIOD_TOO_LONG, {}),
-            (SigmetFormValidator.FLIGHT_LEVEL_INVALID, {}),
+        messages = d.validate()
+        assert messages == [
+            'Valid period more than the permitted hours',
+            'The top flight level needs to be greater than the base flight level',
         ]
-        assert notified == issues
+        assert notified == messages
         assert d.body.endingTime == ''
         assert d.body.flightLevelTop == ''
 

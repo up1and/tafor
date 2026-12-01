@@ -1,6 +1,7 @@
 import datetime
 import re
 
+from tafor.core import translate
 from tafor.core.parsers.base import Pattern
 from tafor.core.utils.time import utcnow
 
@@ -52,53 +53,57 @@ class SigmetFieldSchema:
         return True
 
 
-class SigmetFormValidator:
-    START_TOO_FAR = 'start_too_far'
-    END_NOT_GREATER = 'end_not_greater'
-    PERIOD_TOO_LONG = 'period_too_long'
-    FLIGHT_LEVEL_INVALID = 'flight_level_invalid'
-
-    @staticmethod
-    def validatePeriod(state, span, now=None):
-        durations = state.durations
-        if durations is None:
-            return None
-
-        if now is None:
-            now = utcnow()
-
-        start, end = durations
-
-        if start - now > datetime.timedelta(hours=24):
-            return SigmetFormValidator.START_TOO_FAR
-
-        if end <= start:
-            return SigmetFormValidator.END_NOT_GREATER
-
-        if end - start > datetime.timedelta(hours=span):
-            return SigmetFormValidator.PERIOD_TOO_LONG
-
+def checkPeriod(state, span, now=None):
+    durations = state.durations
+    if durations is None:
         return None
 
-    @staticmethod
-    def validateFlightLevel(base, top):
-        if not (base and top):
-            return None
+    if now is None:
+        now = utcnow()
 
-        if int(top) <= int(base):
-            return SigmetFormValidator.FLIGHT_LEVEL_INVALID
+    start, end = durations
 
+    if start - now > datetime.timedelta(hours=24):
+        return (
+            'beginningTime',
+            translate('Core', 'Start time cannot be less than the current time')
+        )
+
+    if end <= start:
+        return (
+            'endingTime',
+            translate('Core', 'Ending time must be greater than the beginning time')
+        )
+
+    if end - start > datetime.timedelta(hours=span):
+        return (
+            'endingTime',
+            translate('Core', 'Valid period more than the permitted hours')
+        )
+
+    return None
+
+
+def checkFlightLevel(base, top):
+    if not (base and top):
         return None
+
+    if int(top) <= int(base):
+        return translate(
+            'Core',
+            'The top flight level needs to be greater than the base flight level'
+        )
+
+    return None
 
 
 def validateSigmet(state, span, scope, now=None):
-    """Validate one SIGMET/AIRMET editor scope, returning ``(patch, issues)``."""
+    """Validate one SIGMET/AIRMET editor scope, returning ``(patch, messages)``."""
     if scope == 'period':
-        error = SigmetFormValidator.validatePeriod(state, span, now=now)
-        if error == SigmetFormValidator.START_TOO_FAR:
-            return ({'beginningTime': ''}, [(error, {})])
-        if error in (SigmetFormValidator.END_NOT_GREATER, SigmetFormValidator.PERIOD_TOO_LONG):
-            return ({'endingTime': ''}, [(error, {})])
+        error = checkPeriod(state, span, now=now)
+        if error:
+            field, message = error
+            return ({field: ''}, [message])
         return ({}, [])
 
     if scope in ('flightLevelBase', 'flightLevelTop'):
@@ -106,9 +111,9 @@ def validateSigmet(state, span, scope, now=None):
             return ({}, [])
         base = state.accepted('flightLevelBase')
         top = state.accepted('flightLevelTop')
-        error = SigmetFormValidator.validateFlightLevel(base, top)
+        error = checkFlightLevel(base, top)
         if error:
-            return ({scope: ''}, [(error, {})])
+            return ({scope: ''}, [error])
         return ({}, [])
 
     return ({}, [])

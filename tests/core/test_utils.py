@@ -4,6 +4,7 @@ import pytest
 
 from tafor.core.utils.common import checkVersion
 from tafor.core.utils.pagination import Pagination
+from tafor import core
 from tafor.core.utils.time import ceilTime, parsePeriod, parseTime, parseTimez, timeAgo
 from tafor.core.models import Taf
 
@@ -105,20 +106,20 @@ class TestTimeAgo:
         assert self.ago(frozen_time, days=1100) == '3 years ago'
 
     def test_under_ten_seconds_reads_as_just_now(self, frozen_time):
-        assert timeAgo(frozen_time) == 'just now'
-        assert self.ago(frozen_time, seconds=9) == 'just now'
+        assert timeAgo(frozen_time) == 'Just now'
+        assert self.ago(frozen_time, seconds=9) == 'Just now'
         assert self.ago(frozen_time, seconds=10) == '10 seconds ago'
 
-    def test_future_dates_read_as_in(self, frozen_time):
-        assert timeAgo(frozen_time + datetime.timedelta(minutes=5)) == 'in 5 minutes'
-        assert timeAgo(frozen_time + datetime.timedelta(days=3)) == 'in 3 days'
+    def test_future_dates_read_as_just_now(self, frozen_time):
+        assert timeAgo(frozen_time + datetime.timedelta(minutes=5)) == 'Just now'
+        assert timeAgo(frozen_time + datetime.timedelta(days=3)) == 'Just now'
 
     def test_aware_date_against_the_naive_clock(self, frozen_time):
         # A date carrying a tzinfo used to raise against the naive utcnow().
         aware = frozen_time.replace(tzinfo=datetime.timezone.utc)
 
         assert timeAgo(aware - datetime.timedelta(hours=3)) == '3 hours ago'
-        assert timeAgo(aware + datetime.timedelta(hours=3)) == 'in 3 hours'
+        assert timeAgo(aware + datetime.timedelta(hours=3)) == 'Just now'
 
     def test_aware_clock_against_a_naive_date(self, frozen_time):
         # The mirror case: `now` is aware while the stored date is naive.
@@ -126,6 +127,15 @@ class TestTimeAgo:
         naive = frozen_time - datetime.timedelta(hours=3)
 
         assert timeAgo(naive, awareNow) == '3 hours ago'
+
+    def test_uses_core_translation_context(self, frozen_time, monkeypatch):
+        monkeypatch.setattr(core, 'translator', lambda context, text: {
+            ('Core', 'Just now'): '刚刚',
+            ('Core', '{} minutes ago'): '{} 分钟前',
+        }[(context, text)])
+
+        assert timeAgo(frozen_time) == '刚刚'
+        assert self.ago(frozen_time, minutes=5) == '5 分钟前'
 
 
 if __name__ == "__main__":

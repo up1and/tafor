@@ -261,8 +261,7 @@ class NotificationCard(RecentCard):
             self.signLabel.hide()
 
     def timeStamp(self, now=None):
-        ago = timeAgo(self.model.created, now or utcnow())
-        return ago.capitalize()
+        return timeAgo(self.model.created, now or utcnow())
 
     def updateMessage(self):
         self.text.setText(self.model.validations['html'])

@@ -9,7 +9,6 @@ from tafor.core.utils.time import utcnow
 from tafor.ui.qt import Ui_sigmet
 from tafor.ui.dialogs.base import BaseEditor
 from tafor.ui.forms import AirmetGeneral, SigmetAsh, SigmetCancel, SigmetCustom, SigmetGeneral, SigmetTyphoon
-from tafor.ui.forms.sigmet import translateError
 from tafor.ui.map import SketchPanel
 
 logger = logging.getLogger(__name__)
@@ -74,9 +73,7 @@ class SigmetPresenter:
 
     def bindSignal(self):
         self.draft.changed.connect(self.updateNextButton)
-        self.draft.notified.connect(
-            lambda code, params: self.view.showNotification(translateError(code))
-        )
+        self.draft.notified.connect(lambda message: self.view.showNotification(message))
         self.view.formSelected.connect(self.selectForm)
         self.view.contentChanged.connect(self.updateNextButton)
         self.view.opened.connect(self.renderForm)

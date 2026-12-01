@@ -10,7 +10,6 @@ from PyQt5.QtWidgets import QComboBox, QWidget, QLabel, QLineEdit, QToolButton
 from tafor.core.parsers.base import Pattern
 from tafor.core.parsers.advisory import AshAdvisoryParser, TyphoonAdvisoryParser
 from tafor.core.sigmet import (
-    SigmetFormValidator,
     descriptionOptions,
     filterCustomText,
     flightLevelFormats,
@@ -32,20 +31,6 @@ from tafor.ui.forms.base import (
 from tafor.ui.styles import invalidTextStyle, validTextStyle
 
 logger = logging.getLogger('tafor.sigmet.information')
-
-
-def translateError(code):
-    messages = {
-        SigmetFormValidator.START_TOO_FAR: QCoreApplication.translate(
-            'Editor', 'Start time cannot be less than the current time'),
-        SigmetFormValidator.END_NOT_GREATER: QCoreApplication.translate(
-            'Editor', 'Ending time must be greater than the beginning time'),
-        SigmetFormValidator.PERIOD_TOO_LONG: QCoreApplication.translate(
-            'Editor', 'Valid period more than the permitted hours'),
-        SigmetFormValidator.FLIGHT_LEVEL_INVALID: QCoreApplication.translate(
-            'Editor', 'The top flight level needs to be greater than the base flight level'),
-    }
-    return messages.get(code, code)
 
 
 class BaseSigmet(QWidget):

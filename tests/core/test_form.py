@@ -119,7 +119,7 @@ class TestFormPipeline:
 
         def validator(current, scope):
             if scope in (None, 'gust') and current.gust == '12':
-                return ({'gust': ''}, [('gust_too_low', {})])
+                return ({'gust': ''}, ['gust too low'])
             if scope == 'period' and current.period == '2400':
                 return ({'period': '0000'}, [])
             return ({}, [])
@@ -127,15 +127,15 @@ class TestFormPipeline:
         pipeline = FormPipeline(state, rules=rules, validator=validator)
         pipeline.updated.connect(lambda changed, source: events.append(('updated', set(changed), source)))
         pipeline.changed.connect(lambda: events.append(('changed',)))
-        pipeline.notified.connect(lambda code, params: notifications.append((code, params)))
+        pipeline.notified.connect(notifications.append)
 
-        issues = pipeline.validate('gust')
-        assert issues == [('gust_too_low', {})]
+        messages = pipeline.validate('gust')
+        assert messages == ['gust too low']
         assert state.gust == ''
-        assert notifications == [('gust_too_low', {})]
+        assert notifications == ['gust too low']
 
-        issues = pipeline.validate('period')
-        assert issues == []
+        messages = pipeline.validate('period')
+        assert messages == []
         assert state.period == '0000'
         assert events == [
             ('rules', {'gust'}, 'validate'),
@@ -153,13 +153,13 @@ class TestFormPipeline:
         def validator(current, scope):
             seenScopes.append((scope, current.cloud1, current.cloud2))
             if scope == 'cloud2' and current.cloud2 == 'BKN020':
-                return ({'cloud2': ''}, [('cloud_conflict', {})])
+                return ({'cloud2': ''}, ['cloud conflict'])
             return ({}, [])
 
         pipeline = FormPipeline(state, validator=validator, scopes=('cloud2', 'cloud1'))
-        issues = pipeline.validate()
+        messages = pipeline.validate()
 
-        assert issues == [('cloud_conflict', {})]
+        assert messages == ['cloud conflict']
         assert state.cloud2 == ''
         assert state.cloud1 == 'SCT020'
         assert seenScopes == [
@@ -176,7 +176,7 @@ class TestFormPipeline:
         def validator(current, scope):
             if mode == 'ok':
                 return ({}, [])
-            return ({}, [('warn_only', {})])
+            return ({}, ['warn only'])
 
         def onUpdated(*_):
             nonlocal updates
@@ -189,7 +189,7 @@ class TestFormPipeline:
         pipeline = FormPipeline(_DummyState(wind='24008'), validator=validator)
         pipeline.updated.connect(onUpdated)
         pipeline.changed.connect(onChanged)
-        pipeline.notified.connect(lambda code, params: notifications.append((code, params)))
+        pipeline.notified.connect(notifications.append)
 
         assert pipeline.validate('wind') == []
         assert updates == 0
@@ -197,10 +197,10 @@ class TestFormPipeline:
         assert notifications == []
 
         mode = 'warn'
-        assert pipeline.validate('wind') == [('warn_only', {})]
+        assert pipeline.validate('wind') == ['warn only']
         assert updates == 0
         assert changes == 0
-        assert notifications == [('warn_only', {})]
+        assert notifications == ['warn only']
 
     def test_validate_without_scope_passes_none_when_no_scopes_declared(self):
         state = _DummyState(wind='24010', gust='12')
@@ -209,17 +209,17 @@ class TestFormPipeline:
 
         def validator(current, scope):
             scopes.append(scope)
-            return ({'gust': ''}, [('gust_too_low', {})])
+            return ({'gust': ''}, ['gust too low'])
 
         pipeline = FormPipeline(state, validator=validator)
-        pipeline.notified.connect(lambda code, params: notifications.append((code, params)))
+        pipeline.notified.connect(notifications.append)
 
-        issues = pipeline.validate()
+        messages = pipeline.validate()
 
         assert scopes == [None]
-        assert issues == [('gust_too_low', {})]
+        assert messages == ['gust too low']
         assert state.gust == ''
-        assert notifications == [('gust_too_low', {})]
+        assert notifications == ['gust too low']
 
     def test_sync_controls_patch_replacement_derive_and_changed_emission(self):
         ruleCalls = []

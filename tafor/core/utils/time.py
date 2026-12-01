@@ -3,6 +3,8 @@ import datetime
 
 from dateutil import relativedelta
 
+from tafor.core import translate
+
 
 def utcnow():
     """Return a naive datetime representing current UTC time.
@@ -150,11 +152,7 @@ def roundTime(value):
 
 
 def timeAgo(date, now=None):
-    """Describe how long ago ``date`` happened, relative to ``now``.
-
-    Returns phrases like 'just now', '5 minutes ago' or 'in 2 days' when
-    the date lies in the future.
-    """
+    """Describe how long ago ``date`` happened, relative to ``now``."""
     # Divisor applied at each step of the walk: seconds -> minutes ->
     # hours -> days -> weeks -> months -> years.
     unitDivisors = [60.0, 60.0, 24.0, 7.0, 365.0 / 7.0 / 12.0, 12.0]
@@ -172,11 +170,8 @@ def timeAgo(date, now=None):
     # total_seconds, not .seconds: the latter drops the days component, so
     # anything three or more days old looked like it happened just now.
     seconds = (now - date).total_seconds()
-
-    suffix = 0
-    if seconds < 0:
-        suffix = 1
-        seconds *= -1
+    if seconds < 10:
+        return translate('Core', 'Just now')
 
     index = 0
     while index < len(unitDivisors):
@@ -187,30 +182,17 @@ def timeAgo(date, now=None):
         else:
             break
 
-    seconds = int(seconds)
-
-    # Units below 10 stay in the current bucket: '9 seconds ago' rather than
-    # '9 seconds' rounding up into minutes. Every coarser unit reads as a
-    # singular once it is the current one.
-    threshold = 9 if index == 0 else 1
-    row = index * 2 + (1 if seconds > threshold else 0)
-
-    locales = [
-        ['just now', 'a while'],
-        ['{} seconds ago', 'in {} seconds'],
-        ['1 minute ago', 'in 1 minute'],
-        ['{} minutes ago', 'in {} minutes'],
-        ['1 hour ago', 'in 1 hour'],
-        ['{} hours ago', 'in {} hours'],
-        ['1 day ago', 'in 1 day'],
-        ['{} days ago', 'in {} days'],
-        ['1 week ago', 'in 1 week'],
-        ['{} weeks ago', 'in {} weeks'],
-        ['1 month ago', 'in 1 month'],
-        ['{} months ago', 'in {} months'],
-        ['1 year ago', 'in 1 year'],
-        ['{} years ago', 'in {} years'],
-    ]
-
-    template = locales[row][suffix]
-    return template.format(seconds) if '{}' in template else template
+    value = int(seconds)
+    if index == 0:
+        return translate('Core', '{} seconds ago').format(value)
+    if index == 1:
+        return translate('Core', '1 minute ago') if value == 1 else translate('Core', '{} minutes ago').format(value)
+    if index == 2:
+        return translate('Core', '1 hour ago') if value == 1 else translate('Core', '{} hours ago').format(value)
+    if index == 3:
+        return translate('Core', '1 day ago') if value == 1 else translate('Core', '{} days ago').format(value)
+    if index == 4:
+        return translate('Core', '1 week ago') if value == 1 else translate('Core', '{} weeks ago').format(value)
+    if index == 5:
+        return translate('Core', '1 month ago') if value == 1 else translate('Core', '{} months ago').format(value)
+    return translate('Core', '1 year ago') if value == 1 else translate('Core', '{} years ago').format(value)

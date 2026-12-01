@@ -20,7 +20,6 @@ from tafor.core.sigmet import SigmetDraft
 from tafor.core.sigmet.compose import validDuration
 from tafor.ui.dialogs import SigmetPresenter
 from tafor.ui.forms import SigmetAsh, SigmetCancel, SigmetCustom, SigmetGeneral
-from tafor.ui.forms.sigmet import translateError
 
 
 MOMENT = datetime.datetime(2026, 6, 10, 8, 0)
@@ -160,7 +159,7 @@ class TestSigmetGeneral:
 
     def test_validate_period_too_long_shows_a_message(self, general):
         seen = []
-        general.pipeline.notified.connect(lambda code, params: seen.append(translateError(code)))
+        general.pipeline.notified.connect(seen.append)
         general.beginningTime.setText('100800')
         general.beginningTime.textEdited.emit('100800')
         general.endingTime.setText('102300')
@@ -394,7 +393,7 @@ class TestStage4SigmetPipeline:
 
     def test_flight_level_validation_clears_both_widget_and_state_and_notifies(self, general):
         seen = []
-        general.pipeline.notified.connect(lambda code, params: seen.append(translateError(code)))
+        general.pipeline.notified.connect(seen.append)
         choose(general.format, '')
         general.base.setText('360')
         general.base.textEdited.emit('360')

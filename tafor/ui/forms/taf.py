@@ -5,7 +5,6 @@ from PyQt5.QtCore import Qt, QRegExp, QCoreApplication, QTimer, pyqtSignal
 from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QToolButton, QVBoxLayout, QWidget
 
 from tafor.core.parsers.base import Pattern
-from tafor.core.taf import TafFormValidator, TrendFormValidator
 from tafor.core.utils.time import utcnow
 from tafor.core.utils.common import iconPath
 from tafor.ui.fonts import fixedFont
@@ -17,43 +16,6 @@ from tafor.ui.forms.base import (
     setupFont,
 )
 from tafor.ui.qt import Ui_taf_group, Ui_taf_primary, Ui_trend
-
-
-def translateError(code, **kwargs):
-    # The table is built per call on purpose: installTranslations() runs in
-    # main(), after this module is imported, so a module-level dict would freeze
-    # the untranslated strings.
-    messages = {
-        TafFormValidator.WEATHER_CONFLICT: QCoreApplication.translate(
-            'Editor', 'Weather phenomena conflict'),
-        TafFormValidator.GUST_SPEED_INSUFFICIENT: QCoreApplication.translate(
-            'Editor', 'Gust speed must be greater than wind speed by at least 5'),
-        TafFormValidator.CLOUD_HEIGHT_CONFLICT: QCoreApplication.translate(
-            'Editor', 'Cloud cover with different oktas should not at the same height'),
-        TafFormValidator.CLOUD_OKTAS_EXCEED: QCoreApplication.translate(
-            'Editor', 'Cloud cover cannot be more than 8 oktas at the same height'),
-        TafFormValidator.CLOUD_ABOVE_OVC: QCoreApplication.translate(
-            'Editor', 'No clouds should above overcast clouds'),
-        TafFormValidator.GROUP_PERIOD_EXCEED: QCoreApplication.translate(
-            'Editor', 'Change group time more than {span} hours').format(span=kwargs.get('span', '')),
-        TafFormValidator.GROUP_START_INVALID: QCoreApplication.translate(
-            'Editor', 'Start time of change group is not correct'),
-        TafFormValidator.GROUP_END_INVALID: QCoreApplication.translate(
-            'Editor', 'End time of change group is not correct'),
-        TafFormValidator.GROUP_OVERLAP: QCoreApplication.translate(
-            'Editor', 'Change group time is overlap'),
-        TafFormValidator.FM_TIME_INVALID: QCoreApplication.translate(
-            'Editor', 'Time of change group is not correct'),
-        TafFormValidator.TEMP_TIME_INVALID: QCoreApplication.translate(
-            'Editor', 'The time of temperature is not correct'),
-        TafFormValidator.TEMP_MAX_LESS_MIN: QCoreApplication.translate(
-            'Editor', 'The maximum temperature needs to be greater than the minimum temperature'),
-        TafFormValidator.TEMP_MIN_GREATER_MAX: QCoreApplication.translate(
-            'Editor', 'The minimum temperature needs to be less than the maximum temperature'),
-        TrendFormValidator.TREND_TIME_INVALID: QCoreApplication.translate(
-            'Editor', 'Trend valid time is not correct'),
-    }
-    return messages.get(code, code)
 
 
 class BaseSegment(QWidget):

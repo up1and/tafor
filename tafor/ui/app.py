@@ -16,13 +16,14 @@ import os
 import sys
 import time
 
-from PyQt5.QtCore import QLocale, QT_VERSION_STR, Qt, QTranslator
+from PyQt5.QtCore import QCoreApplication, QLocale, QT_VERSION_STR, Qt, QTranslator
 from PyQt5.QtGui import QGuiApplication
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtWidgets import QApplication, QStyleFactory
 
 from tafor import root
 from tafor.core.config import createConfig
+from tafor.core import setTranslator
 from tafor.core.models import createDatabase
 from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
@@ -206,6 +207,7 @@ def configureHighDpi(conf):
 
 def installTranslations(app):
     """Load the .qm for the system locale, when one ships with the build."""
+    setTranslator(QCoreApplication.translate)
     translator = QTranslator(app)
     locale = QLocale.system().name()
     path = os.path.join(root, 'resources', 'i18n', '{}.qm'.format(locale))

@@ -73,18 +73,18 @@ class FormPipeline:
             return []
 
         if scope is None and self.scopes:
-            issues = []
+            messages = []
             for item in self.scopes:
-                issues.extend(self.validate(item))
-            return issues
+                messages.extend(self.validate(item))
+            return messages
 
         result = self.validator(self.state, scope)
         if not result:
             return []
 
-        patch, issues = result
+        patch, messages = result
         patch = patch or {}
-        issues = list(issues or ())
+        messages = list(messages or ())
 
         changed = {
             key for key, value in patch.items()
@@ -98,7 +98,7 @@ class FormPipeline:
             self.updated.emit(changed, 'validate')
             self.changed.emit()
 
-        for code, params in issues:
-            self.notified.emit(code, params)
+        for message in messages:
+            self.notified.emit(message)
 
-        return issues
+        return messages

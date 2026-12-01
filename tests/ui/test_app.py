@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 
+from tafor import core
 from tafor.core.config import createConfig
 from tafor.core.repositories import Repositories
 from tafor.ui import app as app_module
@@ -637,6 +638,7 @@ class TestInstallTranslations:
 
     @pytest.fixture
     def locale(self, monkeypatch):
+        monkeypatch.setattr(core, 'translator', None)
         monkeypatch.setattr(app_module, 'QLocale', SimpleNamespace(
             system=lambda: SimpleNamespace(name=lambda: 'en_US')))
         monkeypatch.setattr(app_module, 'root', '/root')
@@ -649,6 +651,7 @@ class TestInstallTranslations:
 
         installTranslations(app)
 
+        assert core.translator == app_module.QCoreApplication.translate
         assert translator.loaded == os.path.join('/root', 'resources', 'i18n', 'en_US.qm')
         assert installed == [translator]
 
@@ -659,6 +662,7 @@ class TestInstallTranslations:
 
         installTranslations(app)
 
+        assert core.translator == app_module.QCoreApplication.translate
         assert installed == []
 
 

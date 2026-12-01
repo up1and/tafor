@@ -264,18 +264,18 @@ class TafDraft:
         if self.primary.modifier == 'CNL':
             return []
 
-        issues = []
-        issues.extend(self.pipelines['primary'].validate())
+        messages = []
+        messages.extend(self.pipelines['primary'].validate())
         for index in range(len(self.primary.temperatures)):
-            issues.extend(self.pipelines[('temp', index)].validate())
+            messages.extend(self.pipelines[('temp', index)].validate())
 
         selected = self.selectedKeys()
         for key in selected:
             for scope in ('gust', 'weather', 'cloud3', 'cloud2', 'cloud1', 'cb'):
-                issues.extend(self.pipelines[key].validate(scope))
+                messages.extend(self.pipelines[key].validate(scope))
         for key in selected:
-            issues.extend(self.pipelines[key].validate('period'))
-        return issues
+            messages.extend(self.pipelines[key].validate('period'))
+        return messages
 
     def compose(self):
         """The message this draft is: its own heading and body, no widgets.

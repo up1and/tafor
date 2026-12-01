@@ -5,7 +5,6 @@ from tafor.core.taf import TafDraft, amendSequence
 from tafor.ui.dialogs.base import BaseEditor
 from tafor.ui.forms import TafBecmgSegment, TafFmSegment, TafPrimarySegment, TafTempoSegment
 from tafor.ui.forms.base import setChecked
-from tafor.ui.forms.taf import translateError
 
 
 class TafPresenter:
@@ -32,9 +31,7 @@ class TafPresenter:
         self.view.submitted.connect(self.commit)
 
         self.draft.changed.connect(self.updateNextButton)
-        self.draft.notified.connect(
-            lambda code, params: self.view.showNotification(translateError(code, **params))
-        )
+        self.draft.notified.connect(lambda message: self.view.showNotification(message))
 
         self.view.primary.modifierChanged.connect(self.updateHeader)
         self.view.primary.periodShiftRequested.connect(self.shiftPeriod)

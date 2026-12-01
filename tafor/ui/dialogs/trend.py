@@ -4,7 +4,6 @@ from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLayout
 from tafor.core.taf import TrendDraft
 from tafor.ui.dialogs.base import BaseEditor
 from tafor.ui.forms import TrendSegment
-from tafor.ui.forms.taf import translateError
 from tafor.ui.styles import mutedStyle
 
 
@@ -26,9 +25,7 @@ class TrendPresenter:
         self.view.closed.connect(self.clear)
         self.view.submitted.connect(self.commit)
         self.draft.changed.connect(self.updateNextButton)
-        self.draft.notified.connect(
-            lambda code, params: self.view.showNotification(translateError(code, **params))
-        )
+        self.draft.notified.connect(lambda message: self.view.showNotification(message))
 
     def hasAcceptableInput(self):
         return self.draft.isAcceptable()
