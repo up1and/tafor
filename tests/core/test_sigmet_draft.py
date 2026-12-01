@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from tafor.core.sigmet import SigmetDraft
+from tafor.core.sigmet import SigmetDraft, SigmetFormValidator
 from tafor.core.sigmet.states import (
     SigmetAshState,
     SigmetCancelState,
@@ -31,8 +31,6 @@ class TestFormSelection:
         assert d.designator == 'WS'
 
     def test_selecting_a_product_form_sets_its_designator(self):
-        # starts from cancel so every product form is a real change, and
-        # leaving cancel takes the new form's product, not a remembered one
         for form, designator in SigmetDraft.products.items():
             d = draft(form='cancel')
             assert d.select(form) is True
@@ -50,37 +48,37 @@ class TestFormSelection:
         assert d.select('cancel') is True
         assert d.form == 'cancel'
         assert d.designator == 'WC'
+        assert d.body.designator == 'WC'
 
     def test_custom_keeps_the_selected_product(self):
         d = draft(form='ash')
         assert d.select('custom') is True
         assert d.form == 'custom'
         assert d.designator == 'WV'
-        assert d.header.designator == 'WV'
+        assert d.body.designator == 'WV'
 
-    def test_selecting_a_product_syncs_header_designator(self):
+    def test_selecting_a_product_syncs_active_body_designator(self):
         d = SigmetDraft()
 
-        assert d.header.designator == 'WS'
+        assert d.body.designator == 'WS'
 
         d.select('typhoon')
-        assert d.header.designator == 'WC'
+        assert d.body.designator == 'WC'
 
         d.select('cancel')
-        assert d.header.designator == 'WC'
+        assert d.body.designator == 'WC'
 
         d.select('airmet')
-        assert d.header.designator == 'WA'
+        assert d.body.designator == 'WA'
 
     def test_initial_form_sets_designator_and_rejects_non_product_form(self):
         d = SigmetDraft(form='typhoon')
         assert d.form == 'typhoon'
         assert d.designator == 'WC'
-        assert d.header.designator == 'WC'
+        assert d.body.designator == 'WC'
 
         with pytest.raises(ValueError):
             SigmetDraft(form='cancel')
-
 
     def test_selecting_unknown_form_raises(self):
         d = draft()
@@ -90,7 +88,7 @@ class TestFormSelection:
 
 class TestStateOwnership:
 
-    def test_draft_owns_header_and_all_six_bodies_without_qt(self):
+    def test_draft_owns_designator_and_all_six_bodies_without_qt(self):
         d = SigmetDraft(unit='KT', length='NM')
 
         assert set(d.bodies) == {'general', 'typhoon', 'ash', 'airmet', 'cancel', 'custom'}
@@ -100,7 +98,10 @@ class TestStateOwnership:
         assert isinstance(d.bodies['airmet'], SigmetGeneralState)
         assert isinstance(d.bodies['cancel'], SigmetCancelState)
         assert isinstance(d.bodies['custom'], SigmetCustomState)
-        assert all(body.header is d.header for body in d.bodies.values())
+        assert d.bodies['general'].designator == 'WS'
+        assert d.bodies['typhoon'].designator == 'WC'
+        assert d.bodies['ash'].designator == 'WV'
+        assert d.bodies['airmet'].designator == 'WA'
         assert d.bodies['typhoon'].unit == 'KT'
         assert d.bodies['typhoon'].length == 'NM'
         assert d.bodies['ash'].isFieldAcceptable('speed', '150') is True
@@ -115,15 +116,15 @@ class TestStateOwnership:
         d.select('typhoon')
         assert d.body is d.bodies['typhoon']
 
-    def test_clear_empties_header_and_every_body(self):
+    def test_clear_empties_every_body_including_header_fields(self):
         d = SigmetDraft()
-        d.header.sequence = '5'
+        d.bodies['general'].sequence = '5'
         d.bodies['general'].description = 'SEV'
         d.bodies['custom'].text = 'CUSTOM TEXT'
 
         d.clear()
 
-        assert d.header.sequence == ''
+        assert d.bodies['general'].sequence == ''
         assert d.bodies['general'].description == ''
         assert d.bodies['custom'].text == ''
 
@@ -159,7 +160,7 @@ class TestCompose:
         for name, value in [('area', 'ZJSA'), ('sign', 'SIGMET'), ('sequence', '2'),
                             ('beginningTime', '100930'), ('endingTime', '101430'),
                             ('icao', 'ZJHK')]:
-            setattr(d.header, name, value)
+            setattr(d.body, name, value)
         return d
 
     def test_the_heading_comes_from_the_drafts_own_facts(self):
@@ -197,4 +198,49 @@ class TestAcceptability:
         assert d.isAcceptable() is False
 
         d.body.text = 'OBSC TS'
+        assert d.isAcceptable() is True
+
+
+class TestHeadlessPipelineValidation:
+
+    def test_sigmet_draft_validates_period_and_flight_level_without_qt(self, frozen_time):
+        d = SigmetDraft(fir='YUDD SHANLON FIR', airport='ZJHK', now=lambda: MOMENT)
+        notified = []
+        d.notified.connect(lambda code, params: notified.append((code, params)))
+
+        d.pipeline.edit({
+            'description': 'EMBD',
+            'phenomenon': 'TS',
+            'sequence': '1',
+            'beginningTime': '100800',
+            'endingTime': '101500',
+        })
+        d.pipeline.edit({
+            'flightLevelFormat': '',
+            'flightLevelBase': '360',
+            'flightLevelTop': '200',
+        })
+
+        issues = d.validate()
+        assert issues == [
+            (SigmetFormValidator.PERIOD_TOO_LONG, {}),
+            (SigmetFormValidator.FLIGHT_LEVEL_INVALID, {}),
+        ]
+        assert notified == issues
+        assert d.body.endingTime == ''
+        assert d.body.flightLevelTop == ''
+
+    def test_sigmet_cancel_resolves_candidates_in_core(self):
+        d = SigmetDraft(fir='YUDD SHANLON FIR', airport='ZJHK', now=lambda: MOMENT)
+        d.select('cancel')
+        d.pipeline.edit({
+            'sequence': '2',
+            'candidates': [('1', '100930/101330')],
+            'cancelIndex': 0,
+            'cancelSequence': '1',
+        })
+
+        assert d.body.cancelBeginningTime == '100930'
+        assert d.body.cancelEndingTime == '101330'
+        assert d.body.endingTime == '101330'
         assert d.isAcceptable() is True

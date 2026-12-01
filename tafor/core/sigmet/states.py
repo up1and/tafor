@@ -6,7 +6,7 @@ from tafor.core.utils.time import parseTime
 
 
 @dataclass
-class SigmetHeaderState:
+class MessageState:
     designator: str = 'WS'
     area: str = ''
     sign: str = ''
@@ -14,33 +14,11 @@ class SigmetHeaderState:
     beginningTime: str = ''
     endingTime: str = ''
     icao: str = ''
-
-    def compose(self):
-        return '{} {} {} VALID {}/{} {}-'.format(
-            self.area, self.sign, self.sequence,
-            self.beginningTime, self.endingTime, self.icao,
-        )
-
-    def isAcceptable(self):
-        return bool(self.area and self.sign and self.sequence
-                    and self.beginningTime and self.endingTime and self.icao)
-
-    def clear(self):
-        self.area = ''
-        self.sign = ''
-        self.sequence = ''
-        self.beginningTime = ''
-        self.endingTime = ''
-        self.icao = ''
+    durations: object = None
+    schema: object = field(default=None, repr=False, compare=False)
 
     def snapshot(self):
         return replace(self)
-
-
-class MessageState:
-
-    def snapshot(self):
-        return replace(self, header=self.header.snapshot())
 
     def accepted(self, name):
         value = getattr(self, name)
@@ -54,24 +32,36 @@ class MessageState:
             return bool(val)
         return self.schema.isAcceptable(name, val, self)
 
-    def clear(self):
-        """Empty the body's own fields.
+    def composeHeader(self):
+        return '{} {} {} VALID {}/{} {}-'.format(
+            self.area, self.sign, self.sequence,
+            self.beginningTime, self.endingTime, self.icao,
+        )
 
-        The header is not the body's to empty: the draft owns it, and
-        SigmetPresenter.clear() is the one place that empties it. A body cleared
-        on its own therefore keeps the header it was rendered against.
-        """
+    def hasAcceptableHeader(self):
+        return bool(
+            self.area
+            and self.sign
+            and self.accepted('sequence')
+            and self.accepted('beginningTime')
+            and self.accepted('endingTime')
+            and self.icao
+        )
+
+    def clear(self):
+        """Empty the header and derived durations while preserving ``designator``."""
+        self.area = ''
+        self.sign = ''
+        self.sequence = ''
+        self.beginningTime = ''
+        self.endingTime = ''
+        self.icao = ''
         self.durations = None
 
 
 @dataclass
 class SigmetState(MessageState):
-    unit: str
-    # The header is the document's, not this body's: the editor hands the
-    # same object to all six forms, so there is one sequence, one validity
-    # and one area.
-    header: SigmetHeaderState
-    durations: object = None
+    unit: str = 'KMH'
     comeFrom: str = ''
     observedTime: str = ''
     flightLevelFormat: str = ''
@@ -83,7 +73,6 @@ class SigmetState(MessageState):
     forecastTime: str = ''
     hasForecast: bool = False
     mode: str = 'polygon'
-    schema: object = field(default=None, repr=False, compare=False)
 
     def observation(self):
         observedTime = self.accepted('observedTime')
@@ -180,10 +169,10 @@ class SigmetGeneralState(SigmetState):
             items += [moveState, intensityChange]
 
         content = ' '.join(filter(None, items))
-        return composeBody(self.header.compose(), content)
+        return composeBody(self.composeHeader(), content)
 
     def isAcceptable(self):
-        if not self.header.isAcceptable():
+        if not self.hasAcceptableHeader():
             return False
         if self.comeFrom == 'OBS' and not self.accepted('observedTime'):
             return False
@@ -258,10 +247,10 @@ class SigmetTyphoonState(SigmetState):
             items += [moveState, intensityChange]
 
         content = ' '.join(filter(None, items))
-        return composeBody(self.header.compose(), content)
+        return composeBody(self.composeHeader(), content)
 
     def isAcceptable(self):
-        if not self.header.isAcceptable():
+        if not self.hasAcceptableHeader():
             return False
         if self.comeFrom == 'OBS' and not self.accepted('observedTime'):
             return False
@@ -282,7 +271,7 @@ class SigmetTyphoonState(SigmetState):
         speed = self.accepted('speed')
         forecastTime = self.accepted('forecastTime')
         observedTime = self.accepted('observedTime')
-        beginningTime = self.header.beginningTime[2:] if self.isFieldAcceptable('beginningTime', self.header.beginningTime) else ''
+        beginningTime = self.accepted('beginningTime')[2:]
 
         if not (currentLatitude and currentLongitude and speed and forecastTime):
             return None
@@ -349,10 +338,10 @@ class SigmetAshState(SigmetState):
             items += [moveState, intensityChange]
 
         content = ' '.join(filter(None, items))
-        return composeBody(self.header.compose(), content)
+        return composeBody(self.composeHeader(), content)
 
     def isAcceptable(self):
-        if not self.header.isAcceptable():
+        if not self.hasAcceptableHeader():
             return False
         if self.comeFrom == 'OBS' and not self.accepted('observedTime'):
             return False
@@ -373,13 +362,26 @@ class SigmetAshState(SigmetState):
 
 @dataclass
 class SigmetCancelState(MessageState):
-    header: SigmetHeaderState
-    durations: object = None
     cancelIndex: object = None
     cancelSequence: str = ''
     cancelBeginningTime: str = ''
     cancelEndingTime: str = ''
-    schema: object = field(default=None, repr=False, compare=False)
+    candidates: list = field(default_factory=list)
+
+    def snapshot(self):
+        return replace(self, candidates=list(self.candidates))
+
+    def resolveValid(self, key):
+        """Return the valid period for a candidate row index or sequence text."""
+        if isinstance(key, int):
+            if 0 <= key < len(self.candidates):
+                return self.candidates[key][1]
+            return None
+
+        for sequence, valid in self.candidates:
+            if sequence == key:
+                return valid
+        return None
 
     def accepted(self, name):
         value = getattr(self, name)
@@ -391,17 +393,17 @@ class SigmetCancelState(MessageState):
 
     def composeMessage(self, fir):
         cancel = 'CNL {} {} {}/{}'.format(
-            self.header.sign,
+            self.sign,
             self.accepted('cancelSequence'),
             self.accepted('cancelBeginningTime'),
             self.accepted('cancelEndingTime'),
         )
         items = [fir, cancel]
         content = ' '.join(filter(None, items))
-        return composeBody(self.header.compose(), content)
+        return composeBody(self.composeHeader(), content)
 
     def isAcceptable(self):
-        return (self.header.isAcceptable()
+        return (self.hasAcceptableHeader()
                 and bool(self.accepted('cancelSequence')
                          and self.accepted('cancelBeginningTime')
                          and self.accepted('cancelEndingTime')))
@@ -412,30 +414,25 @@ class SigmetCancelState(MessageState):
         self.cancelSequence = ''
         self.cancelBeginningTime = ''
         self.cancelEndingTime = ''
+        self.candidates = []
 
 
 @dataclass
 class SigmetCustomState(MessageState):
-    header: SigmetHeaderState
-    durations: object = None
     text: str = ''
-    schema: object = field(default=None, repr=False, compare=False)
 
     def accepted(self, name):
-        value = getattr(self, name)
         if name == 'text':
-            return value.strip()
-        if self.schema is None:
-            return value
-        return value if self.schema.isAcceptable(name, value, self) else ''
+            return self.text.strip()
+        return super().accepted(name)
 
     def composeMessage(self, fir):
         items = [fir, self.accepted('text')]
         content = ' '.join(filter(None, items))
-        return composeBody(self.header.compose(), content)
+        return composeBody(self.composeHeader(), content)
 
     def isAcceptable(self):
-        return self.header.isAcceptable() and bool(self.accepted('text'))
+        return self.hasAcceptableHeader() and bool(self.accepted('text'))
 
     def clear(self):
         super().clear()

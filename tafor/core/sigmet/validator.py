@@ -89,3 +89,26 @@ class SigmetFormValidator:
             return SigmetFormValidator.FLIGHT_LEVEL_INVALID
 
         return None
+
+
+def validateSigmet(state, span, scope, now=None):
+    """Validate one SIGMET/AIRMET editor scope, returning ``(patch, issues)``."""
+    if scope == 'period':
+        error = SigmetFormValidator.validatePeriod(state, span, now=now)
+        if error == SigmetFormValidator.START_TOO_FAR:
+            return ({'beginningTime': ''}, [(error, {})])
+        if error in (SigmetFormValidator.END_NOT_GREATER, SigmetFormValidator.PERIOD_TOO_LONG):
+            return ({'endingTime': ''}, [(error, {})])
+        return ({}, [])
+
+    if scope in ('flightLevelBase', 'flightLevelTop'):
+        if getattr(state, 'flightLevelFormat', None) != '':
+            return ({}, [])
+        base = state.accepted('flightLevelBase')
+        top = state.accepted('flightLevelTop')
+        error = SigmetFormValidator.validateFlightLevel(base, top)
+        if error:
+            return ({scope: ''}, [(error, {})])
+        return ({}, [])
+
+    return ({}, [])

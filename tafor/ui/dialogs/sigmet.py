@@ -9,6 +9,7 @@ from tafor.core.utils.time import utcnow
 from tafor.ui.qt import Ui_sigmet
 from tafor.ui.dialogs.base import BaseEditor
 from tafor.ui.forms import AirmetGeneral, SigmetAsh, SigmetCancel, SigmetCustom, SigmetGeneral, SigmetTyphoon
+from tafor.ui.forms.sigmet import translateError
 from tafor.ui.map import SketchPanel
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,10 @@ class SigmetPresenter:
             return 'database', last.parser().content()
 
     def bindSignal(self):
+        self.draft.changed.connect(self.updateNextButton)
+        self.draft.notified.connect(
+            lambda code, params: self.view.showNotification(translateError(code))
+        )
         self.view.formSelected.connect(self.selectForm)
         self.view.contentChanged.connect(self.updateNextButton)
         self.view.opened.connect(self.renderForm)
@@ -111,6 +116,9 @@ class SigmetPresenter:
             self.updateSigmetGraphic()
 
     def renderForm(self):
+        if self.conf:
+            self.draft.fir = self.conf.firName
+            self.draft.airport = self.conf.airport
         sequence = self.nextSequence(self.draft.designator)
         candidates = self.sigmets(designator=self.draft.designator) if self.draft.form == 'cancel' else None
         latestText = self.latestText(self.draft.designator) if self.draft.form == 'custom' else None
@@ -179,7 +187,7 @@ class SigmetPresenter:
         self.context.layer.setState({'selected': filtered})
 
     def commit(self):
-        self.view.validate()
+        self.draft.validate()
 
         if self.hasAcceptableInput():
             self.view.finished.emit(self.compose())
@@ -229,23 +237,23 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
         super().__init__(parent, sender, conf, context)
         self.setupUi(self)
         self.presenter = SigmetPresenter(self, context, conf, repository)
-        self.initUI(self.presenter.draft.bodies)
+        self.initUI(self.presenter.draft.pipelines)
         self.bindSignal()
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Significant Meteorological Information'))
 
-    def initUI(self, states):
+    def initUI(self, pipelines):
         self.graphic = SketchPanel(
             self,
             projection=self.context.layer.projection(),
             boundaries=self.context.layer.boundaries(),
         )
-        self.generalContent = SigmetGeneral(state=states['general'], conf=self.conf)
-        self.typhoonContent = SigmetTyphoon(state=states['typhoon'], conf=self.conf)
-        self.ashContent = SigmetAsh(state=states['ash'], conf=self.conf)
-        self.airmetContent = AirmetGeneral(state=states['airmet'], conf=self.conf)
-        self.cancelContent = SigmetCancel(state=states['cancel'], conf=self.conf)
-        self.customForm = SigmetCustom(state=states['custom'], conf=self.conf)
+        self.generalContent = SigmetGeneral(pipeline=pipelines['general'], conf=self.conf)
+        self.typhoonContent = SigmetTyphoon(pipeline=pipelines['typhoon'], conf=self.conf)
+        self.ashContent = SigmetAsh(pipeline=pipelines['ash'], conf=self.conf)
+        self.airmetContent = AirmetGeneral(pipeline=pipelines['airmet'], conf=self.conf)
+        self.cancelContent = SigmetCancel(pipeline=pipelines['cancel'], conf=self.conf)
+        self.customForm = SigmetCustom(pipeline=pipelines['custom'], conf=self.conf)
 
         self.forms = {
             'general': self.generalContent,
@@ -294,7 +302,6 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
         self.typhoonContent.locationChanged.connect(self.graphic.setAdvisoryGraphic)
 
         for form in self.forms.values():
-            form.contentChanged.connect(self.contentChanged.emit)
             form.notified.connect(self.showNotification)
 
     def showForm(self, name):

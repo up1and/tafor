@@ -1,30 +1,55 @@
 import datetime
 
+from tafor.core.events import Signal
 from tafor.core.models import Taf, Trend
+from tafor.core.form import FormPipeline
 from tafor.core.taf.compose import composeBody, composeHeading
+from tafor.core.taf.rules import groupPeriodRules, segmentRules, trendRules
 from tafor.core.taf.spec import CurrentTaf
 from tafor.core.taf.states import GroupState, PrimaryState, TemperatureState, TrendState
-from tafor.core.taf.validator import SegmentFieldSchema, TemperatureFieldSchema
-from tafor.core.utils.time import utcnow
+from tafor.core.taf.validator import (
+    SegmentFieldSchema,
+    TemperatureFieldSchema,
+    validateGroup,
+    validateSegment,
+    validateTemperature,
+    validateTrend,
+)
+from tafor.core.utils.time import parsePeriod, parseTime, utcnow
 
 
 class TrendDraft:
-    """What the trend editor is drafting: a TrendState, its schema, and the
-    Trend message it composes.
+    """What the trend editor is drafting: a TrendState, its schema, pipeline,
+    and the Trend message it composes.
 
     Qt-free. Mirrors TafDraft / SigmetDraft so the trend editor does not
     build schemas, parse METAR tokens, or assemble Trend models in UI code.
     """
 
-    def __init__(self, unit='MPS', weathers=(), intensityWeathers=()):
+    def __init__(self, unit='MPS', weathers=(), intensityWeathers=(), now=None):
         self.unit = unit
         self.intensityWeathers = tuple(intensityWeathers)
+        self.now = now
         self.schema = SegmentFieldSchema(
             weathers=weathers,
             intensityWeathers=intensityWeathers,
             indicator='TREND',
         )
         self.state = TrendState(unit=unit, schema=self.schema)
+        self.changed = Signal()
+        self.notified = Signal()
+        self.pipeline = FormPipeline(
+            self.state,
+            rules=trendRules,
+            validator=lambda state, scope: validateTrend(
+                state,
+                scope,
+                now=self.now() if self.now else None,
+            ),
+            scopes=('gust', 'weather', 'cloud3', 'cloud2', 'cloud1', 'cb', 'period'),
+        )
+        self.pipeline.changed.connect(self.changed.emit)
+        self.pipeline.notified.connect(self.notified.emit)
 
     def load(self, tokens):
         """Replace the state with one parsed from a METAR trend group's tokens."""
@@ -34,7 +59,11 @@ class TrendDraft:
             self.intensityWeathers,
             schema=self.schema,
         )
+        self.pipeline.sync(self.state, source='load', derive=False, changed=True)
         return self.state
+
+    def validate(self):
+        return self.pipeline.validate()
 
     def compose(self):
         """The Trend model this draft composes, closed with '='."""
@@ -45,11 +74,12 @@ class TrendDraft:
 
     def clear(self):
         self.state.clear()
+        self.pipeline.sync(source='clear', derive=False, changed=True)
 
 
 class TafDraft:
     """What the editor is drafting: which report, which change groups, and the
-    states behind them.
+    states and pipelines behind them.
 
     Qt-free. Owns the entire document state tree (the primary report, its
     temperature groups, and every change group) along with the period offset
@@ -72,11 +102,13 @@ class TafDraft:
         bulletinNumber='',
         weathers=(),
         intensityWeathers=(),
+        autoComplete=False,
         now=utcnow,
     ):
         self.spec = spec
         self.now = now
         self.bulletinNumber = bulletinNumber
+        self.autoComplete = autoComplete
         self.offset = 0
         self.selected = set()
 
@@ -106,6 +138,71 @@ class TafDraft:
             for family, count in self.families.items()
             for number in range(1, count + 1)
         }
+
+        segmentScopes = ('gust', 'weather', 'cloud3', 'cloud2', 'cloud1', 'cb')
+        self.changed = Signal()
+        self.notified = Signal()
+        self.pipelines = {
+            'primary': FormPipeline(
+                self.primary,
+                rules=segmentRules,
+                validator=validateSegment,
+                scopes=segmentScopes,
+            ),
+            **{
+                ('temp', index): FormPipeline(
+                    temp,
+                    validator=lambda state, scope: validateTemperature(state, self.primary, scope),
+                    scopes=('time', 'value'),
+                )
+                for index, temp in enumerate(self.primary.temperatures)
+            },
+            **{
+                key: FormPipeline(
+                    state,
+                    rules=self.rules,
+                    validator=lambda state, scope: validateGroup(state, self, scope),
+                    scopes=segmentScopes + ('period',),
+                )
+                for key, state in self.groups.items()
+            },
+        }
+
+        for pipeline in self.pipelines.values():
+            pipeline.changed.connect(self.changed.emit)
+            pipeline.notified.connect(self.notified.emit)
+
+    def groupDurations(self, state, text):
+        if not (
+            state.isFieldAcceptable('period', text)
+            and self.primary.period
+            and self.primary.durations is not None
+        ):
+            return None
+
+        if state.indicator == 'FM':
+            time = parseTime(text, self.primary.durations[0])
+            return (time, time)
+
+        return parsePeriod(text, self.primary.durations[0])
+
+    def rules(self, state, previous, changed, source):
+        segmentRules(state, previous, changed, source)
+        if state.indicator != 'FM' and source == 'user' and 'period' in changed:
+            primaryDurations = self.primary.durations if self.primary.period else None
+            autoComplete = self.autoComplete() if callable(self.autoComplete) else bool(self.autoComplete)
+            state.period = groupPeriodRules(
+                state.period,
+                previous.period,
+                window=self.groupDurations(state, state.period),
+                primaryDurations=primaryDurations,
+                indicator=state.indicator,
+                spec=self.spec,
+                autoComplete=autoComplete,
+                parseWindow=lambda text: self.groupDurations(state, text),
+            )
+        if 'period' in changed:
+            state.durations = self.groupDurations(state, state.period)
 
     def taf(self):
         """The report the current offset points at."""
@@ -162,6 +259,24 @@ class TafDraft:
         return [self.groups[key] for key in self.selectedKeys()
                 if family is None or key[0] == family]
 
+    def validate(self):
+        """Validate the primary segment, temperatures, and all selected groups."""
+        if self.primary.modifier == 'CNL':
+            return []
+
+        issues = []
+        issues.extend(self.pipelines['primary'].validate())
+        for index in range(len(self.primary.temperatures)):
+            issues.extend(self.pipelines[('temp', index)].validate())
+
+        selected = self.selectedKeys()
+        for key in selected:
+            for scope in ('gust', 'weather', 'cloud3', 'cloud2', 'cloud1', 'cb'):
+                issues.extend(self.pipelines[key].validate(scope))
+        for key in selected:
+            issues.extend(self.pipelines[key].validate('period'))
+        return issues
+
     def compose(self):
         """The message this draft is: its own heading and body, no widgets.
 
@@ -190,7 +305,13 @@ class TafDraft:
         """
         self.offset = 0
         self.discard()
-        self.begin()
+        self.primary.period = ''
+        self.primary.durations = None
+        self.primary.modifier = None
+        self.primary.sequence = ''
+        for pipeline in self.pipelines.values():
+            pipeline.sync(source='clear')
+        self.changed.emit()
 
     def begin(self, period='', modifier=None, sequence=''):
         """Start the report this header belongs to.
@@ -216,6 +337,13 @@ class TafDraft:
         if modifier == 'CNL':
             # A cancellation carries no change groups.
             self.selected.clear()
+
+        if discarded:
+            for pipeline in self.pipelines.values():
+                pipeline.sync(source='header')
+        else:
+            self.pipelines['primary'].sync(source='header')
+        self.changed.emit()
 
         return discarded
 

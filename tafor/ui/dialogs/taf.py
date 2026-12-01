@@ -1,11 +1,11 @@
 from PyQt5.QtCore import QCoreApplication, pyqtSignal
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLayout
 
-from tafor.core.taf import TafDraft, TafFormValidator, amendSequence, groupSpan
+from tafor.core.taf import TafDraft, amendSequence
 from tafor.ui.dialogs.base import BaseEditor
 from tafor.ui.forms import TafBecmgSegment, TafFmSegment, TafPrimarySegment, TafTempoSegment
 from tafor.ui.forms.base import setChecked
-from tafor.ui.forms.taf import _translate
+from tafor.ui.forms.taf import translateError
 
 
 class TafPresenter:
@@ -31,12 +31,10 @@ class TafPresenter:
         self.view.closed.connect(self.clear)
         self.view.submitted.connect(self.commit)
 
-        for s in self.view.segments():
-            s.contentChanged.connect(self.updateNextButton)
-            s.notified.connect(lambda message: self.view.showNotification(message))
-
-        for g in self.view.groups:
-            g.periodFinished.connect(lambda segment=g: self.validateGroupPeriod(segment))
+        self.draft.changed.connect(self.updateNextButton)
+        self.draft.notified.connect(
+            lambda code, params: self.view.showNotification(translateError(code, **params))
+        )
 
         self.view.primary.modifierChanged.connect(self.updateHeader)
         self.view.primary.periodShiftRequested.connect(self.shiftPeriod)
@@ -73,13 +71,9 @@ class TafPresenter:
         notation = 'COR' if modifier == 'COR' else 'AMD'
         sequence = self.amendNumber(period, notation) if modifier else ''
 
-        discarded = self.draft.begin(period=period, modifier=modifier, sequence=sequence)
-        if discarded:
-            self.view.populate()
-        else:
-            self.view.primary.setHeader(period, modifier, sequence)
-            self.view.applySelection()
-            self.view.updatePeriodButtons()
+        self.draft.begin(period=period, modifier=modifier, sequence=sequence)
+        self.view.applySelection()
+        self.view.updatePeriodButtons()
         self.updateNextButton()
 
     def shiftPeriod(self, action):
@@ -92,42 +86,9 @@ class TafPresenter:
 
         self.updateHeader(self.draft.primary.modifier)
 
-    def validateGroupPeriod(self, segment):
-        if segment.indicator == 'FM':
-            span = ''
-            error = TafFormValidator.checkFmPeriod(segment.state, self.draft.primary)
-        else:
-            span = groupSpan(segment.indicator, self.draft.spec)
-            error = TafFormValidator.checkGroupPeriod(segment.state, self.draft.primary, span)
-
-        if error:
-            segment.clearPeriod()
-            self.view.showNotification(_translate(error, span=span))
-            return
-
-        self.validateGroupOverlap(segment)
-
-    def validateGroupOverlap(self, segment):
-        if segment.indicator == 'FM':
-            siblings = self.draft.selectedStates('BECMG')
-            error = TafFormValidator.checkFmOverlap(segment.state, siblings)
-        else:
-            siblings = [state for state in self.draft.selectedStates(segment.indicator)
-                        if state is not segment.state]
-            error = TafFormValidator.checkGroupOverlap(segment.state, siblings)
-
-        if error:
-            segment.clearPeriod()
-            self.view.showNotification(_translate(error))
-
     def commit(self):
         """Validate all active segments, compose, and emit."""
-        # Validate all active segments before proceeding
-        if not self.view.isCancelMode():
-            for s in self.view.segments(selectedOnly=True):
-                s.validate()
-            for g in self.view.selectedGroups():
-                self.validateGroupPeriod(g)
+        self.draft.validate()
 
         if self.hasAcceptableInput():
             self.view.finished.emit(self.compose())
@@ -145,7 +106,8 @@ class TafPresenter:
 
     def clear(self):
         self.draft.clear()
-        self.view.populate()
+        self.view.applySelection()
+        self.view.updatePeriodButtons()
         self.updateNextButton()
 
 
@@ -174,23 +136,29 @@ class TafEditor(BaseEditor):
             bulletinNumber=self.conf.bulletinNumber,
             weathers=self.conf.weatherList,
             intensityWeathers=self.conf.weatherWithIntensityList,
+            autoComplete=lambda: self.conf.autoCompletionGroupTime,
         )
 
+        temperaturePipelines = [
+            self.draft.pipelines[('temp', index)]
+            for index in range(len(self.draft.primary.temperatures))
+        ]
         self.primary = TafPrimarySegment(
-            state=self.draft.primary,
+            pipeline=self.draft.pipelines['primary'],
+            temperaturePipelines=temperaturePipelines,
             conf=self.conf,
             context=self.context,
         )
         # Every group reads the primary report's window and period straight from
         # the draft's primary state.
         kwargs = dict(conf=self.conf, context=self.context, primary=self.draft.primary)
-        self.fm = TafFmSegment('FM', state=self.draft.groups[('FM', 1)], **kwargs)
-        self.becmg1 = TafBecmgSegment('BECMG', state=self.draft.groups[('BECMG', 1)], **kwargs)
-        self.becmg2 = TafBecmgSegment('BECMG', state=self.draft.groups[('BECMG', 2)], **kwargs)
-        self.becmg3 = TafBecmgSegment('BECMG', state=self.draft.groups[('BECMG', 3)], **kwargs)
-        self.tempo1 = TafTempoSegment('TEMPO', state=self.draft.groups[('TEMPO', 1)], **kwargs)
-        self.tempo2 = TafTempoSegment('TEMPO', state=self.draft.groups[('TEMPO', 2)], **kwargs)
-        self.tempo3 = TafTempoSegment('TEMPO', state=self.draft.groups[('TEMPO', 3)], **kwargs)
+        self.fm = TafFmSegment('FM', pipeline=self.draft.pipelines[('FM', 1)], **kwargs)
+        self.becmg1 = TafBecmgSegment('BECMG', pipeline=self.draft.pipelines[('BECMG', 1)], **kwargs)
+        self.becmg2 = TafBecmgSegment('BECMG', pipeline=self.draft.pipelines[('BECMG', 2)], **kwargs)
+        self.becmg3 = TafBecmgSegment('BECMG', pipeline=self.draft.pipelines[('BECMG', 3)], **kwargs)
+        self.tempo1 = TafTempoSegment('TEMPO', pipeline=self.draft.pipelines[('TEMPO', 1)], **kwargs)
+        self.tempo2 = TafTempoSegment('TEMPO', pipeline=self.draft.pipelines[('TEMPO', 2)], **kwargs)
+        self.tempo3 = TafTempoSegment('TEMPO', pipeline=self.draft.pipelines[('TEMPO', 3)], **kwargs)
         
         self.becmgs = [self.fm, self.becmg1, self.becmg2, self.becmg3]
         self.tempos = [self.tempo1, self.tempo2, self.tempo3]

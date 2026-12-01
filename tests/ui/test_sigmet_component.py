@@ -65,7 +65,11 @@ class StubView(QObject):
         self.validated = False
         self.cleared = False
         self.enabled = None
+        self.notifications = []
         self.graphic = StubGraphic()
+
+    def showNotification(self, message):
+        self.notifications.append(message)
 
     def showForm(self, name):
         self.shownForm = name
@@ -137,12 +141,13 @@ class TestSigmetPresenter:
         return SigmetPresenter(view, context, conf, SigmetRepository(database))
 
     def fillDraft(self, draft, sign='SIGMET'):
-        draft.header.area = 'ZJSA'
-        draft.header.sign = sign
-        draft.header.sequence = '1'
-        draft.header.beginningTime = '100930'
-        draft.header.endingTime = '101430'
-        draft.header.icao = 'ZJHK'
+        for state in draft.bodies.values():
+            state.area = 'ZJSA'
+            state.sign = sign
+            state.sequence = '1'
+            state.beginningTime = '100930'
+            state.endingTime = '101430'
+            state.icao = 'ZJHK'
 
         for key in ('general', 'airmet'):
             state = draft.bodies[key]
@@ -233,7 +238,7 @@ class TestSigmetPresenter:
 
         assert presenter.draft.form == 'typhoon'
         assert presenter.draft.designator == 'WC'
-        assert presenter.draft.header.designator == 'WC'
+        assert presenter.draft.body.designator == 'WC'
         assert presenter.draft.body is presenter.draft.bodies['typhoon']
         assert view.shownForm == 'typhoon'
         assert view.seeded == (1, None, None)
@@ -265,33 +270,40 @@ class TestSigmetPresenter:
         presenter.updateCustomText()
         assert view.customText == ('database', 'YUDD SHANLON FIR OBSC TS=')
 
-    def test_before_next_validates_and_previews(self, presenter, view):
+    def test_before_next_validates_and_previews(self, presenter, view, monkeypatch):
         presenter.initialize()
         self.fillDraft(presenter.draft)
+        validated = []
+        originalValidate = presenter.draft.validate
+        monkeypatch.setattr(presenter.draft, 'validate', lambda: (validated.append(True), originalValidate())[1])
         messages = []
         view.finished.connect(messages.append)
 
         view.submitted.emit()
 
-        assert view.validated is True
+        assert validated == [True]
         assert len(messages) == 1
         assert messages[0].type == 'WS'
         assert 'N2000 E11000' in messages[0].text
 
-    def test_before_next_skips_preview_when_draft_or_graphic_rejected(self, presenter, view):
+    def test_before_next_skips_preview_when_draft_or_graphic_rejected(self, presenter, view, monkeypatch):
         presenter.initialize()
         self.fillDraft(presenter.draft)
+        validated = []
+        originalValidate = presenter.draft.validate
+        monkeypatch.setattr(presenter.draft, 'validate', lambda: (validated.append(True), originalValidate())[1])
         messages = []
         view.finished.connect(messages.append)
 
         view.graphic.acceptable = False
         view.submitted.emit()
+        assert validated == [True]
         assert messages == []
 
         view.graphic.acceptable = True
-        presenter.draft.header.sequence = ''
+        presenter.draft.body.sequence = ''
         view.submitted.emit()
-        assert view.validated is True
+        assert validated == [True, True]
         assert messages == []
 
     def test_has_acceptable_input_requires_graphic_only_for_sketch_forms(self, presenter, view):
@@ -324,7 +336,7 @@ class TestSigmetPresenter:
         view.closed.emit()
 
         assert context.notification.sigmet.message() is None
-        assert presenter.draft.header.sequence == ''
+        assert presenter.draft.bodies['general'].sequence == ''
         assert presenter.draft.bodies['general'].description == ''
         assert presenter.draft.bodies['custom'].text == ''
         assert view.cleared is True
@@ -361,7 +373,6 @@ class TestSigmetEditor:
         assert not hasattr(editor, 'draft')
         assert not hasattr(editor, 'header')
         assert all(not hasattr(form, 'editor') for form in editor.forms.values())
-        assert all(form.state.header is editor.presenter.draft.header for form in editor.forms.values())
         assert all(form.state is editor.presenter.draft.bodies[name] for name, form in editor.forms.items())
 
     def test_category_follows_designator(self, editor, presenter):
@@ -375,11 +386,13 @@ class TestSigmetEditor:
         assert editor.currentForm is editor.generalContent
         assert editor.graphic.isVisibleTo(editor)
 
-    def test_the_forms_share_the_documents_header(self, editor, presenter):
-        # one sequence, one validity, one area: the header describes the report
-        # being written, not the form that happens to be on screen
-        for form in editor.forms.values():
-            assert form.state.header is presenter.draft.header
+    def test_cancel_and_custom_adopt_selected_product_designator(self, editor, presenter):
+        editor.tropicalCyclone.click()
+        editor.cancel.click()
+        assert editor.cancelContent.state.designator == 'WC'
+
+        editor.custom.click()
+        assert editor.customForm.state.designator == 'WC'
 
     def test_opening_the_editor_seeds_the_draft(self, editor, presenter, frozen_time):
         """The open path is the only thing that starts a draft.
@@ -390,24 +403,27 @@ class TestSigmetEditor:
         editor.opened.emit()
 
         assert editor.generalContent.sequence.text() == '1'
-        assert presenter.draft.header.sequence == '1'
+        assert presenter.draft.body.sequence == '1'
         # the window is anchored to the clock, so pin that it was written and
         # that it is the draft's span, not the exact minute
         assert len(editor.generalContent.beginningTime.text()) == 6
         assert len(editor.generalContent.endingTime.text()) == 6
-        assert presenter.draft.header.beginningTime == editor.generalContent.beginningTime.text()
+        assert presenter.draft.body.beginningTime == editor.generalContent.beginningTime.text()
 
-    def test_view_clear_leaves_header_to_presenter(self, editor, presenter):
-        # A view clear empties only forms/graphic; presenter.clear() is the one
-        # place that empties the shared document header and notification.
-        presenter.draft.header.sequence = '7'
+    def test_clear_empties_form_fields_and_notification(self, editor, presenter, context):
+        context.notification.sigmet.setState({'message': SIGMET_TEXT})
+        presenter.draft.body.sequence = '7'
 
         editor.clear()
-        assert presenter.draft.header.sequence == '7'
-
-        presenter.clear()
-        assert presenter.draft.header.sequence == ''
+        assert presenter.draft.body.sequence == ''
         assert editor.generalContent.sequence.text() == ''
+        assert context.notification.sigmet.message() == SIGMET_TEXT
+
+        presenter.draft.body.sequence = '7'
+        presenter.clear()
+        assert presenter.draft.body.sequence == ''
+        assert editor.generalContent.sequence.text() == ''
+        assert context.notification.sigmet.message() is None
 
     def test_cancel_mode_keeps_the_graphic_visible(self, editor, presenter):
         # unlike the message composition, the canvas stays visible in
@@ -464,12 +480,12 @@ class TestSigmetEditor:
 
     def test_message_composes_from_the_current_state(self, editor, presenter, conf):
         state = editor.generalContent.state
-        state.header.area = 'ZJSA'
-        state.header.sign = 'SIGMET'
-        state.header.sequence = '2'
-        state.header.beginningTime = '100930'
-        state.header.endingTime = '101430'
-        state.header.icao = 'ZJHK'
+        state.area = 'ZJSA'
+        state.sign = 'SIGMET'
+        state.sequence = '2'
+        state.beginningTime = '100930'
+        state.endingTime = '101430'
+        state.icao = 'ZJHK'
         state.description = 'SEV'
         state.phenomenon = 'TS'
         state.comeFrom = 'OBS'
@@ -628,7 +644,7 @@ class TestSigmetEditor:
         # the anti-miss guard for the bindings() wiring: a declared input that
         # fails to fire contentChanged means a missed connect
         changed = []
-        content.contentChanged.connect(lambda: changed.append(1))
+        content.pipeline.changed.connect(lambda: changed.append(1))
 
         for widget, *_ in content.bindings():
             del changed[:]
@@ -661,7 +677,7 @@ class TestSigmetEditor:
         self._assert_every_input_announces(qtbot, editor.customForm)
 
         changed = []
-        editor.customForm.contentChanged.connect(lambda: changed.append(1))
+        editor.customForm.pipeline.changed.connect(lambda: changed.append(1))
         user_edit(editor.customForm.text, 'X')
         assert changed
 

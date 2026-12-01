@@ -46,8 +46,8 @@ class TestTrendEditor:
         trend.at.click()
 
         committed = []
-        validate = trend.validate
-        trend.validate = lambda: committed.append(trend.state.period)
+        validate = editor.presenter.draft.validate
+        editor.presenter.draft.validate = lambda: (committed.append(trend.state.period), validate())[1]
 
         trend.period.setText('043')
         trend.period.textEdited.emit('043')
@@ -63,7 +63,7 @@ class TestTrendEditor:
         qtbot.keyClick(trend.period, Qt.Key_Return, Qt.ControlModifier)
         assert committed == [trend.state.period]
 
-        trend.validate = validate
+        editor.presenter.draft.validate = validate
 
     def test_half_typed_period_is_not_an_error(self, editor):
         # A partial group is not wrong yet, it is simply not a value. The field
@@ -77,7 +77,7 @@ class TestTrendEditor:
         for partial in ('0', '04', '043'):
             trend.period.setText(partial)
             trend.period.textEdited.emit(partial)
-            assert trend.check('period') == ({}, [])
+            assert trend.pipeline.validate('period') == []
             assert trend.state.period == partial
 
         trend.period.setText('0000')
@@ -269,6 +269,7 @@ class TestTrendLoading:
 
     def test_fm_tl_period_separator_and_midnight_formatting(self, editor, monkeypatch):
         fixedNow = datetime.datetime(2026, 8, 10, 23, 0)
+        monkeypatch.setattr('tafor.core.taf.validator.utcnow', lambda: fixedNow)
         monkeypatch.setattr('tafor.ui.forms.taf.utcnow', lambda: fixedNow)
         trend = editor.trend
 

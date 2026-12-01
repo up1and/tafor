@@ -1,22 +1,14 @@
-"""Direct tests for tafor/core/sigmet/states.py.
-
-The state classes had no direct coverage before this file: composeMessage /
-isAcceptable / clear were only exercised through the widget tests. This file
-pins the current behavior -- including the literal {location} placeholders
-composeMessage emits -- so the planned composeMessage(fir, locations) surgery
-shows up as diffs here first. Quirks pinned on purpose carry a comment.
-"""
+"""Direct tests for tafor/core/sigmet/states.py."""
 
 import pytest
 
-
 from tafor.core.sigmet.states import (
-    SigmetState,
+    MessageState,
     SigmetAshState,
     SigmetCancelState,
     SigmetCustomState,
     SigmetGeneralState,
-    SigmetHeaderState,
+    SigmetState,
     SigmetTyphoonState,
 )
 from tafor.core.sigmet.validator import SigmetFieldSchema
@@ -26,112 +18,120 @@ HEADER_LINE = 'ZJSA SIGMET 2 VALID 100930/101430 ZJHK-'
 HEADER_FIELDS = ['area', 'sign', 'sequence', 'beginningTime', 'endingTime', 'icao']
 
 
-def header(**fields):
-    state = SigmetHeaderState()
-    state.area = 'ZJSA'
-    state.sign = 'SIGMET'
-    state.sequence = '2'
-    state.beginningTime = '100930'
-    state.endingTime = '101430'
-    state.icao = 'ZJHK'
-    for name, value in fields.items():
-        setattr(state, name, value)
-    return state
+def headerFields(**fields):
+    values = {
+        'area': 'ZJSA',
+        'sign': 'SIGMET',
+        'sequence': '2',
+        'beginningTime': '100930',
+        'endingTime': '101430',
+        'icao': 'ZJHK',
+    }
+    values.update(fields)
+    return values
+
+
+def message(**fields):
+    return MessageState(**headerFields(**fields))
 
 
 def general(**fields):
-    state = SigmetGeneralState('KMH', header())
-    state.description = 'SEV'
-    state.phenomenon = 'TS'
-    state.comeFrom = 'OBS'
-    state.observedTime = '100800'
-    state.flightLevelBase = '80'
-    state.flightLevelTop = '120'
-    state.direction = 'NE'
-    state.speed = '25'
-    state.intensityChange = 'NC'
-    for name, value in fields.items():
-        setattr(state, name, value)
-    return state
+    defaults = headerFields(
+        unit='KMH',
+        description='SEV',
+        phenomenon='TS',
+        comeFrom='OBS',
+        observedTime='100800',
+        flightLevelBase='80',
+        flightLevelTop='120',
+        direction='NE',
+        speed='25',
+        intensityChange='NC',
+    )
+    defaults.update(fields)
+    return SigmetGeneralState(**defaults)
 
 
 def typhoon(length='KM', **fields):
-    state = SigmetTyphoonState('KMH', header(), length=length)
-    state.phenomenon = 'TC'
-    state.name = 'SALLY'
-    state.currentLatitude = 'N1800'
-    state.currentLongitude = 'E11500'
-    state.top = '500'
-    state.comeFrom = 'OBS'
-    state.observedTime = '100800'
-    state.direction = 'W'
-    state.speed = '20'
-    state.intensityChange = 'NC'
-    for name, value in fields.items():
-        setattr(state, name, value)
-    return state
+    defaults = headerFields(
+        designator='WC',
+        unit='KMH',
+        length=length,
+        phenomenon='TC',
+        name='SALLY',
+        currentLatitude='N1800',
+        currentLongitude='E11500',
+        top='500',
+        comeFrom='OBS',
+        observedTime='100800',
+        direction='W',
+        speed='20',
+        intensityChange='NC',
+    )
+    defaults.update(fields)
+    return SigmetTyphoonState(**defaults)
 
 
 def ash(**fields):
-    state = SigmetAshState('KMH', header())
-    state.phenomenon = 'ASH'
-    state.name = 'ASHVAL'
-    state.currentLatitude = 'N1500'
-    state.currentLongitude = 'E07348'
-    state.flightLevelBase = '310'
-    state.flightLevelTop = '450'
-    state.comeFrom = 'OBS'
-    state.observedTime = '100800'
-    state.direction = 'ESE'
-    state.speed = '65'
-    state.intensityChange = 'NC'
-    for name, value in fields.items():
-        setattr(state, name, value)
-    return state
+    defaults = headerFields(
+        designator='WV',
+        unit='KMH',
+        phenomenon='ASH',
+        name='ASHVAL',
+        currentLatitude='N1500',
+        currentLongitude='E07348',
+        flightLevelBase='310',
+        flightLevelTop='450',
+        comeFrom='OBS',
+        observedTime='100800',
+        direction='ESE',
+        speed='65',
+        intensityChange='NC',
+    )
+    defaults.update(fields)
+    return SigmetAshState(**defaults)
 
 
 def cancel(**fields):
-    state = SigmetCancelState(header())
-    state.cancelSequence = '1'
-    state.cancelBeginningTime = '100930'
-    state.cancelEndingTime = '101430'
-    for name, value in fields.items():
-        setattr(state, name, value)
-    return state
+    defaults = headerFields(
+        cancelSequence='1',
+        cancelBeginningTime='100930',
+        cancelEndingTime='101430',
+    )
+    defaults.update(fields)
+    return SigmetCancelState(**defaults)
 
 
 def custom(**fields):
-    state = SigmetCustomState(header())
-    state.text = 'TS OBS'
-    for name, value in fields.items():
-        setattr(state, name, value)
-    return state
+    defaults = headerFields(text='TS OBS')
+    defaults.update(fields)
+    return SigmetCustomState(**defaults)
 
 
-class TestSigmetHeaderState:
+class TestMessageStateHeader:
 
-    def test_compose_produces_the_first_line_with_a_trailing_dash(self):
-        assert header().compose() == HEADER_LINE
+    def test_compose_header_produces_the_first_line_with_a_trailing_dash(self):
+        assert message().composeHeader() == HEADER_LINE
 
     def test_a_complete_header_is_acceptable(self):
-        assert header().isAcceptable() is True
+        assert message().hasAcceptableHeader() is True
 
     @pytest.mark.parametrize('field', HEADER_FIELDS)
     def test_any_blank_field_is_not_acceptable(self, field):
-        assert header(**{field: ''}).isAcceptable() is False
+        assert message(**{field: ''}).hasAcceptableHeader() is False
 
-    def test_clear_resets_every_field(self):
-        state = header()
+    def test_clear_resets_every_header_field(self):
+        state = message()
         state.clear()
         for field in HEADER_FIELDS:
             assert getattr(state, field) == ''
 
-    def test_header_tracks_designator_with_ws_default(self):
-        assert SigmetHeaderState().designator == 'WS'
-        assert SigmetHeaderState('WC').designator == 'WC'
+    def test_message_state_tracks_designator_with_ws_default(self):
+        assert MessageState().designator == 'WS'
+        assert MessageState(designator='WC').designator == 'WC'
 
     def test_clear_preserves_selected_designator(self):
-        state = header(designator='WC')
+        state = message(designator='WC')
         state.clear()
         assert state.designator == 'WC'
 
@@ -139,7 +139,7 @@ class TestSigmetHeaderState:
 class TestSigmetStateHelpers:
 
     def test_observation_wording_follows_come_from(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.comeFrom = 'OBS'
         state.observedTime = '100800'
         assert state.observation() == 'OBS AT 100800Z'
@@ -149,28 +149,28 @@ class TestSigmetStateHelpers:
         assert state.observation() == 'FCST AT 101000Z'
 
     def test_an_observation_without_a_time_composes_nothing(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.comeFrom = 'OBS'
         assert state.observation() == ''
 
     def test_a_forecast_without_a_time_degrades_to_the_come_from(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.comeFrom = 'FCST'
         assert state.observation() == 'FCST'
 
     def test_stationary_wins_over_any_speed(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.direction = 'STNR'
         state.speed = '25'
         assert state.movement() == 'STNR'
 
     def test_movement_without_a_speed_is_none(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.direction = 'NE'
         assert state.movement() is None
 
     def test_movement_casts_the_speed_and_appends_the_unit(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.direction = 'NE'
         state.speed = '25'
         assert state.movement() == 'MOV NE 25KMH'
@@ -182,7 +182,7 @@ class TestSigmetStateHelpers:
         ('', '', ''),
     ])
     def test_flight_level_without_a_format(self, base, top, expected):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.flightLevelBase = base
         state.flightLevelTop = top
         assert state.flightLevel() == expected
@@ -193,19 +193,19 @@ class TestSigmetStateHelpers:
         ('BLW', 'BLW FL120'),
     ])
     def test_top_family_formats_use_the_top(self, format, expected):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.flightLevelFormat = format
         state.flightLevelTop = '120'
         assert state.flightLevel() == expected
 
     def test_the_abv_format_uses_the_base(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.flightLevelFormat = 'ABV'
         state.flightLevelBase = '80'
         assert state.flightLevel() == 'ABV FL080'
 
     def test_the_sfc_format_uses_the_top(self):
-        state = SigmetState('KMH', header())
+        state = SigmetState(**headerFields(unit='KMH'))
         state.flightLevelFormat = 'SFC'
         state.flightLevelTop = '450'
         assert state.flightLevel() == 'SFC/FL450'
@@ -214,25 +214,23 @@ class TestSigmetStateHelpers:
 class TestSigmetGeneralState:
 
     def test_compose_message_interpolates_the_location_and_keeps_the_movement(self):
-        message = general().composeMessage(FIR, {'location': 'N2000 E11000'})
-        assert message == '\n'.join([
+        messageText = general().composeMessage(FIR, {'location': 'N2000 E11000'})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA SEV TS OBS AT 100800Z N2000 E11000 FL080/120 MOV NE 25KMH NC=',
         ])
 
     def test_a_missing_location_key_drops_the_area_without_leaving_a_gap(self):
-        # the graphic only reports finished sketches, so the key can be
-        # absent; the message loses the area instead of crashing on it
-        message = general().composeMessage(FIR, {})
-        assert message == '\n'.join([
+        messageText = general().composeMessage(FIR, {})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA SEV TS OBS AT 100800Z FL080/120 MOV NE 25KMH NC=',
         ])
 
     def test_compose_message_in_forecast_mode_swaps_movement_for_the_forecast_tail(self):
         locations = {'location': 'N2000 E11000', 'forecastLocation': 'N2100 E11100'}
-        message = general(hasForecast=True, forecastTime='101000').composeMessage(FIR, locations)
-        assert message == '\n'.join([
+        messageText = general(hasForecast=True, forecastTime='101000').composeMessage(FIR, locations)
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA SEV TS OBS AT 100800Z N2000 E11000 FL080/120 NC FCST AT 101000Z N2100 E11100=',
         ])
@@ -254,12 +252,10 @@ class TestSigmetGeneralState:
         assert general(observedTime='').isAcceptable() is False
 
     def test_forecast_mode_demands_the_forecast_time(self):
-        # forecast() renders 'FCST AT Z' for an empty time, which is truthy,
-        # so this branch reads the field itself rather than the rendered text
         assert general(hasForecast=True, forecastTime='').isAcceptable() is False
         assert general(hasForecast=True, forecastTime='101000').isAcceptable() is True
 
-    def test_clear_resets_its_fields_but_keeps_the_unit(self):
+    def test_clear_resets_its_fields_and_header_but_keeps_the_unit(self):
         state = general(hasForecast=True, forecastTime='101000')
         state.clear()
         assert state.description == ''
@@ -268,7 +264,7 @@ class TestSigmetGeneralState:
         assert state.flightLevelTop == ''
         assert state.direction == ''
         assert state.hasForecast is False
-        assert state.header.sequence == '2'   # the header is the draft's, not the body's
+        assert state.sequence == ''
         assert state.unit == 'KMH'
 
 
@@ -279,31 +275,28 @@ class TestSigmetTyphoonState:
         assert state.flightLevel() == 'TOP FL500'
 
     def test_compose_message_in_polygon_mode_interpolates_the_location(self):
-        message = typhoon().composeMessage(FIR, {'location': 'N2000 E11000'})
-        assert message == '\n'.join([
+        messageText = typhoon().composeMessage(FIR, {'location': 'N2000 E11000'})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA TC SALLY PSN N1800 E11500 CB OBS AT 100800Z N2000 E11000 TOP FL500 MOV W 20KMH NC=',
         ])
 
     def test_compose_message_in_circle_mode_describes_the_radius(self):
-        message = typhoon(mode='circle', radius='200').composeMessage(FIR, {})
-        assert message == '\n'.join([
+        messageText = typhoon(mode='circle', radius='200').composeMessage(FIR, {})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA TC SALLY PSN N1800 E11500 CB OBS AT 100800Z WI 200KM OF TC CENTRE TOP FL500 MOV W 20KMH NC=',
         ])
 
     def test_the_circle_radius_uses_the_configured_length_unit(self):
-        message = typhoon(length='NM', mode='circle', radius='200').composeMessage(FIR, {})
-        assert 'WI 200NM OF TC CENTRE' in message
+        messageText = typhoon(length='NM', mode='circle', radius='200').composeMessage(FIR, {})
+        assert 'WI 200NM OF TC CENTRE' in messageText
 
     def test_compose_message_branches_on_the_forecast_position_not_forecast_mode(self):
-        # CURRENT BEHAVIOR, pinned: the forecast branch is chosen by the
-        # presence of a forecast position, while hasForecast stays False and
-        # isAcceptable still demands a movement -- the two disagree by design.
         state = typhoon(forecastTime='101000', forecastLatitude='N1740', forecastLongitude='E11430')
         assert state.forecastPosition() == 'FCST AT 101000Z TC CENTRE PSN N1740 E11430'
-        message = state.composeMessage(FIR, {'location': 'N2000 E11000'})
-        assert message == '\n'.join([
+        messageText = state.composeMessage(FIR, {'location': 'N2000 E11000'})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA TC SALLY PSN N1800 E11500 CB OBS AT 100800Z N2000 E11000 TOP FL500 NC FCST AT 101000Z TC CENTRE PSN N1740 E11430=',
         ])
@@ -334,13 +327,10 @@ class TestSigmetTyphoonState:
         assert typhoon(direction='STNR').calcForecastPosition() is None
 
     def test_calc_forecast_position_needs_a_time_basis(self):
-        state = typhoon(forecastTime='101000', observedTime='',
-                        header=header(beginningTime=''))
+        state = typhoon(forecastTime='101000', observedTime='', beginningTime='')
         assert state.calcForecastPosition() is None
 
     def test_calc_forecast_position_smoke(self):
-        # the geometry itself belongs to the coordinate tests; here we only
-        # pin that a complete state yields a position
         assert typhoon(forecastTime='101000').calcForecastPosition()
 
     def test_clear_resets_its_fields_and_the_mode(self):
@@ -349,22 +339,23 @@ class TestSigmetTyphoonState:
         assert state.name == ''
         assert state.top == ''
         assert state.mode == 'polygon'
-        assert state.header.sequence == '2'   # the header is the draft's, not the body's
+        assert state.sequence == ''
+        assert state.designator == 'WC'
         assert state.unit == 'KMH'
 
 
 class TestSigmetAshState:
 
     def test_an_eruption_composes_the_cld_position(self):
-        message = ash().composeMessage(FIR, {'location': 'N2000 E11000'})
-        assert message == '\n'.join([
+        messageText = ash().composeMessage(FIR, {'location': 'N2000 E11000'})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA VA ASH MT ASHVAL PSN N1500 E07348 VA CLD OBS AT 100800Z N2000 E11000 FL310/450 MOV ESE 65KMH NC=',
         ])
 
     def test_a_non_eruption_degrades_the_position_to_the_observation(self):
-        message = ash(isEruption=False).composeMessage(FIR, {'location': 'N2000 E11000'})
-        assert message == '\n'.join([
+        messageText = ash(isEruption=False).composeMessage(FIR, {'location': 'N2000 E11000'})
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA VA ASH OBS AT 100800Z N2000 E11000 FL310/450 MOV ESE 65KMH NC=',
         ])
@@ -376,8 +367,6 @@ class TestSigmetAshState:
         assert ash(isEruption=False, currentLatitude='', currentLongitude='').isAcceptable() is True
 
     def test_the_phenomenon_and_name_are_not_required(self):
-        # CURRENT BEHAVIOR, pinned: the hazard always starts with the literal
-        # 'VA', so it is never empty and isAcceptable never checks these two.
         assert ash(phenomenon='', name='').isAcceptable() is True
 
     def test_forecast_mode_demands_the_forecast_time(self):
@@ -395,15 +384,16 @@ class TestSigmetAshState:
         assert state.name == ''
         assert state.currentLatitude == ''
         assert state.isEruption is True
-        assert state.header.sequence == '2'   # the header is the draft's, not the body's
+        assert state.sequence == ''
+        assert state.designator == 'WV'
         assert state.unit == 'KMH'
 
 
 class TestSigmetCancelState:
 
     def test_compose_message_cancels_by_sign_and_sequence(self):
-        message = cancel().composeMessage(FIR)
-        assert message == '\n'.join([
+        messageText = cancel().composeMessage(FIR)
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA CNL SIGMET 1 100930/101430=',
         ])
@@ -421,14 +411,14 @@ class TestSigmetCancelState:
         assert state.cancelSequence == ''
         assert state.cancelBeginningTime == ''
         assert state.cancelEndingTime == ''
-        assert state.header.sequence == '2'   # the header is the draft's, not the body's
+        assert state.sequence == ''
 
 
 class TestSigmetCustomState:
 
     def test_compose_message_joins_the_free_text(self):
-        message = custom().composeMessage(FIR)
-        assert message == '\n'.join([
+        messageText = custom().composeMessage(FIR)
+        assert messageText == '\n'.join([
             HEADER_LINE,
             'ZJSA TS OBS=',
         ])
@@ -443,25 +433,19 @@ class TestSigmetCustomState:
         state = custom()
         state.clear()
         assert state.text == ''
-        assert state.header.sequence == '2'   # the header is the draft's, not the body's
+        assert state.sequence == ''
 
 
 class TestSigmetFieldSchema:
 
     def test_partial_inputs_stay_on_state_while_excluded_from_composed_output(self):
         schema = SigmetFieldSchema()
-        state = SigmetGeneralState(
-            'KMH',
-            header(),
-            description='SEV',
-            phenomenon='TS',
-            comeFrom='OBS',
+        state = general(
             observedTime='10',
             flightLevelFormat='TOP',
             flightLevelTop='50',
             direction='NE',
             speed='0',
-            intensityChange='NC',
             schema=schema,
         )
 
@@ -484,21 +468,12 @@ class TestSigmetFieldSchema:
 
     def test_typhoon_schema_filters_partial_coordinates_top_and_radius(self):
         schema = SigmetFieldSchema()
-        state = SigmetTyphoonState(
-            'KMH',
-            header(),
-            length='KM',
-            phenomenon='TC',
-            name='YAGI',
+        state = typhoon(
             currentLatitude='N2',
-            currentLongitude='E11500',
             top='99',
             mode='circle',
             radius='0',
-            comeFrom='OBS',
             observedTime='0800',
-            direction='W',
-            speed='20',
             schema=schema,
         )
 
@@ -515,29 +490,21 @@ class TestSigmetFieldSchema:
 
     def test_cancel_and_custom_schema_strip_without_mutating_raw_input(self):
         schema = SigmetFieldSchema()
-        cancelState = SigmetCancelState(
-            header(),
-            cancelSequence=' 2 ',
-            cancelBeginningTime='100930',
-            cancelEndingTime='101430',
-            schema=schema,
-        )
+        cancelState = cancel(cancelSequence=' 2 ', schema=schema)
         assert cancelState.cancelSequence == ' 2 '
         assert cancelState.accepted('cancelSequence') == '2'
         assert cancelState.isAcceptable() is True
         assert 'CNL SIGMET 2 100930/101430=' in cancelState.composeMessage(FIR)
 
-        customState = SigmetCustomState(header(), text='  TS OBS  ', schema=schema)
+        customState = custom(text='  TS OBS  ', schema=schema)
         assert customState.text == '  TS OBS  '
         assert customState.accepted('text') == 'TS OBS'
         assert customState.isAcceptable() is True
         assert 'ZJSA TS OBS=' in customState.composeMessage(FIR)
 
-    def test_snapshot_isolates_shared_header(self):
-        sharedHeader = header()
-        state = SigmetGeneralState('KMH', sharedHeader, schema=SigmetFieldSchema())
+    def test_snapshot_isolates_state(self):
+        state = general(schema=SigmetFieldSchema())
         snap = state.snapshot()
 
-        state.header.beginningTime = '101000'
-        assert snap.header.beginningTime == '100930'
-        assert snap.header is not sharedHeader
+        state.beginningTime = '101000'
+        assert snap.beginningTime == '100930'

@@ -10,31 +10,31 @@ from PyQt5.QtWidgets import QComboBox, QWidget, QLabel, QLineEdit, QToolButton
 from tafor.core.parsers.base import Pattern
 from tafor.core.parsers.advisory import AshAdvisoryParser, TyphoonAdvisoryParser
 from tafor.core.sigmet import (
-    SigmetFormValidator, ashRules, cancelRules, customRules, filterCustomText,
-    flightLevelFormats, generalRules, typhoonRules,
+    SigmetFormValidator,
+    descriptionOptions,
+    filterCustomText,
+    flightLevelFormats,
+    phenomenonOptions,
 )
 from tafor.core.sigmet.compose import (
-    adjustCancelBeginning,
-    category,
     typhoonCircleFeature,
     validDuration,
     validPeriod,
 )
 from tafor.core.geometry import geojson
 from tafor.core.geometry.coordinate import decimalToDegree
-from tafor.core.utils.time import parseTime, utcnow
+from tafor.core.utils.time import utcnow
 from tafor.core.utils.common import iconPath
 from tafor.ui.qt import Ui_sigmet_ash, Ui_sigmet_cancel, Ui_sigmet_custom, Ui_sigmet_general, Ui_sigmet_typhoon
 from tafor.ui.forms.base import (
     coloredText, setComboOptions, setComboText, setLineText, setPlainText, setupFont,
 )
-from tafor.ui.forms.pipeline import FormPipeline
 from tafor.ui.styles import invalidTextStyle, validTextStyle
 
 logger = logging.getLogger('tafor.sigmet.information')
 
 
-def _translate(code):
+def translateError(code):
     messages = {
         SigmetFormValidator.START_TOO_FAR: QCoreApplication.translate(
             'Editor', 'Start time cannot be less than the current time'),
@@ -50,7 +50,6 @@ def _translate(code):
 
 class BaseSigmet(QWidget):
 
-    contentChanged = pyqtSignal()
     notified = pyqtSignal(str)
 
     # Concrete classes declare their field-group members here. Kept apart
@@ -59,11 +58,17 @@ class BaseSigmet(QWidget):
 
     defaults = {}
 
-    def __init__(self, state, conf=None):
+    def __init__(self, pipeline, conf=None):
         super().__init__()
+        if pipeline is None:
+            raise ValueError('pipeline is required')
         self.patterns = Pattern()
         self.conf = conf
-        self.state = state
+        self.pipeline = pipeline
+
+    @property
+    def state(self):
+        return self.pipeline.state
 
     def initialize(self):
         self.switchButton = QToolButton(self)
@@ -73,32 +78,7 @@ class BaseSigmet(QWidget):
         setupFont(self)
         self.setupMainElementWidth()
         self.setupValidator()
-        self.pipeline = FormPipeline(
-            self.state,
-            rules=self.rules,
-            validator=self.check,
-            render=lambda: self.populate(self.state),
-            notify=self.notified.emit,
-            changed=self.contentChanged.emit,
-            effect=self.effect,
-        )
         self.bindSignal()
-
-    def rules(self, state, previous, changed, source):
-        state.header.area = self.conf.firName.split()[0] if self.conf.firName else ''
-        state.header.sign = category(self.designator())
-        state.header.icao = self.conf.airport
-
-        if (
-            state.isFieldAcceptable('beginningTime', state.header.beginningTime)
-            and state.isFieldAcceptable('endingTime', state.header.endingTime)
-        ):
-            state.durations = (
-                parseTime(state.header.beginningTime),
-                parseTime(state.header.endingTime),
-            )
-        else:
-            state.durations = None
 
     def effect(self, changed, source):
         pass
@@ -123,7 +103,7 @@ class BaseSigmet(QWidget):
     def setSequence(self, sequence):
         """The number the presenter handed this draft, rendered as the
         operator sees it."""
-        self.pipeline.edit({'sequence': str(sequence)}, target=self.state.header, source='seed', force=True)
+        self.pipeline.edit({'sequence': str(sequence)}, source='seed', force=True)
 
     def resetPeriod(self):
         """Anchor the validity period to the draft's span, then re-derive the
@@ -136,45 +116,47 @@ class BaseSigmet(QWidget):
         self.pipeline.edit({
             'beginningTime': beginningTime.strftime('%d%H%M'),
             'endingTime': endingTime.strftime('%d%H%M'),
-        }, target=self.state.header, source='seed', force=True)
+        }, source='seed', force=True)
 
     def bindings(self):
-        """Bindings mapped onto ``self.state.header`` or ``self.state``."""
+        """Bindings mapped onto ``self.state``."""
         return [
-            (self.sequence, 'sequence', self.state.header),
-            (self.beginningTime, 'beginningTime', self.state.header),
-            (self.endingTime, 'endingTime', self.state.header),
+            (self.sequence, 'sequence'),
+            (self.beginningTime, 'beginningTime'),
+            (self.endingTime, 'endingTime'),
         ] + [binding for part in self.parts for binding in part.bindings()]
 
-    def editText(self, field, line, text, *, target=None):
+    def editText(self, field, line, text):
         upper = text.upper()
         if upper != text:
             setLineText(line, upper)
-        self.pipeline.edit({field: upper}, target=target)
+        self.pipeline.edit({field: upper})
 
     def editCombo(self, field, combo, index):
         text = combo.itemText(index) if 0 <= index < combo.count() else combo.currentText()
         self.pipeline.edit({field: text})
 
-    def finishText(self, field, line, scope=None, *, target=None):
+    def finishText(self, field, line, scope=None):
         if not line.isEnabled():
             return
-        self.editText(field, line, line.text(), target=target)
-        self.pipeline.validate(scope or field, target=target)
+        self.editText(field, line, line.text())
+        self.pipeline.validate(scope or field)
 
     def bindSignal(self):
+        self.pipeline.updated.connect(lambda *_: self.populate(self.state))
+        self.pipeline.updated.connect(self.effect)
+
         self.beginningTime.editingFinished.connect(
-            lambda: self.finishText('beginningTime', self.beginningTime, scope='period', target=self.state.header)
+            lambda: self.finishText('beginningTime', self.beginningTime, scope='period')
         )
         self.endingTime.editingFinished.connect(
-            lambda: self.finishText('endingTime', self.endingTime, scope='period', target=self.state.header)
+            lambda: self.finishText('endingTime', self.endingTime, scope='period')
         )
 
-        for widget, field, *rest in self.bindings():
-            target = rest[0] if rest else None
+        for widget, field in self.bindings():
             if isinstance(widget, QLineEdit):
                 widget.textEdited.connect(
-                    lambda text, f=field, w=widget, t=target: self.editText(f, w, text, target=t)
+                    lambda text, f=field, w=widget: self.editText(f, w, text)
                 )
             elif isinstance(widget, QComboBox):
                 widget.activated[int].connect(lambda index, f=field, w=widget: self.editCombo(f, w, index))
@@ -188,27 +170,8 @@ class BaseSigmet(QWidget):
         self.time = utcnow()
         return validPeriod(self.designator(), self.span(), self.time)
 
-    def check(self, scope):
-        if scope == 'period':
-            error = SigmetFormValidator.validatePeriod(self.state, self.span())
-            if error == SigmetFormValidator.START_TOO_FAR:
-                return ({'beginningTime': ''}, [_translate(error)])
-            if error in (SigmetFormValidator.END_NOT_GREATER, SigmetFormValidator.PERIOD_TOO_LONG):
-                return ({'endingTime': ''}, [_translate(error)])
-            return ({}, [])
-
-        for part in self.parts:
-            patch, errors = part.check(scope)
-            if patch or errors:
-                return (patch, errors)
-
-        return ({}, [])
-
     def validate(self):
-        self.pipeline.validate('period', target=self.state.header)
-        for part in self.parts:
-            for scope in part.scopes:
-                self.pipeline.validate(scope)
+        self.pipeline.validate()
 
     def setOverlapMode(self, mode):
         patch = {'hasForecast': mode == 'final'}
@@ -238,7 +201,7 @@ class BaseSigmet(QWidget):
         return self.state.isAcceptable()
 
     def designator(self):
-        return self.state.header.designator
+        return self.state.designator
 
     def span(self):
         return validDuration(self.designator())
@@ -246,12 +209,11 @@ class BaseSigmet(QWidget):
     def populate(self, state=None):
         """Write the header fields back from the state."""
         if state is None:
-            self.pipeline.sync()
-            return
+            state = self.state
 
-        setLineText(self.sequence, state.header.sequence)
-        setLineText(self.beginningTime, state.header.beginningTime)
-        setLineText(self.endingTime, state.header.endingTime)
+        setLineText(self.sequence, state.sequence)
+        setLineText(self.beginningTime, state.beginningTime)
+        setLineText(self.endingTime, state.endingTime)
         coloredText(self.sequence)
         coloredText(self.beginningTime)
         coloredText(self.endingTime)
@@ -276,7 +238,6 @@ class SigmetPart:
 
     widgets = ()
     optional = ()
-    scopes = ()
 
     def __init__(self, widget):
         missing = [name for name in self.widgets if not hasattr(widget, name)]
@@ -299,9 +260,6 @@ class SigmetPart:
     def populate(self, state=None):
         pass
 
-    def check(self, scope):
-        return ({}, [])
-
     def setupValidator(self):
         pass
 
@@ -315,7 +273,6 @@ class SigmetPart:
 class FlightLevelPart(SigmetPart):
 
     widgets = ('format', 'base', 'top', 'baseLabel', 'topLabel')
-    scopes = ('flightLevelTop',)
 
     def bindSignal(self):
         self.base.editingFinished.connect(lambda: self.widget.finishText('flightLevelBase', self.base))
@@ -352,20 +309,6 @@ class FlightLevelPart(SigmetPart):
         self.top.setValidator(QIntValidator(100, 999, self.top))
         self.base.setMaxLength(3)
         self.top.setMaxLength(3)
-
-    def check(self, scope):
-        if scope not in ('flightLevelBase', 'flightLevelTop'):
-            return ({}, [])
-
-        if not (self.base.isEnabled() and self.top.isEnabled()):
-            return ({}, [])
-
-        base = self.widget.state.accepted('flightLevelBase')
-        top = self.widget.state.accepted('flightLevelTop')
-        error = SigmetFormValidator.validateFlightLevel(base, top)
-        if error:
-            return ({scope: ''}, [_translate(error)])
-        return ({}, [])
 
 class AirmetFlightLevelPart(FlightLevelPart):
 
@@ -723,21 +666,6 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
 
     members = (ObservationPart, ForecastPart, FlightLevelPart, MovementPart)
 
-    # WMO intensity codes and the phenomena each one admits. OBSC, EMBD,
-    # FRQ and SQL all describe convective weather, so they share a list.
-    phenomena = {
-        'OBSC': ['TS', 'TSGR'],
-        'EMBD': ['TS', 'TSGR'],
-        'FRQ': ['TS', 'TSGR'],
-        'SQL': ['TS', 'TSGR'],
-        'SEV': ['TURB', 'ICE', 'ICE (FZRA)', 'MTW'],
-        'HVY': ['DS', 'SS'],
-        'RDOACT': ['CLD'],
-    }
-
-    descriptions = ['OBSC', 'EMBD', 'FRQ', 'SQL', 'SEV', 'HVY', 'RDOACT']
-    defaultPhenomena = ['TS', 'TSGR']
-
     defaults = {
         'description': 'EMBD',
         'phenomenon': 'TS',
@@ -747,25 +675,13 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
         'intensityChange': 'NC',
     }
 
-    def __init__(self, state, conf=None):
-        super().__init__(state, conf=conf)
+    def __init__(self, pipeline, conf=None):
+        super().__init__(pipeline, conf=conf)
         self.setupUi(self)
         self.initialize()
-        setComboOptions(self.description, self.descriptions)
+        setComboOptions(self.description, descriptionOptions(self.state.designator))
         setComboOptions(self.comeFrom, ['FCST', 'OBS'])
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
-
-    def rules(self, state, previous, changed, source):
-        super().rules(state, previous, changed, source)
-        generalRules(
-            state,
-            previous,
-            changed,
-            source,
-            phenomenaMap=self.phenomena,
-            defaultPhenomena=self.defaultPhenomena,
-            hasDurations=self.state.durations is not None,
-        )
 
     def bindings(self):
         return super().bindings() + [
@@ -776,12 +692,11 @@ class SigmetGeneral(BaseSigmet, Ui_sigmet_general.Ui_Editor):
 
     def populate(self, state=None):
         if state is None:
-            self.pipeline.sync()
-            return
+            state = self.state
 
         description = state.description
         phenomenon = state.phenomenon
-        setComboOptions(self.phenomenon, self.phenomena.get(description, self.defaultPhenomena))
+        setComboOptions(self.phenomenon, phenomenonOptions(state.designator, description))
         setComboOptions(self.format, flightLevelFormats(phenomenon))
 
         super().populate(state)
@@ -806,25 +721,14 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
         'mode': 'polygon',
     }
 
-    def __init__(self, state, conf=None):
-        super().__init__(state, conf=conf)
+    def __init__(self, pipeline, conf=None):
+        super().__init__(pipeline, conf=conf)
         self.setupUi(self)
         self.initialize()
         setComboOptions(self.phenomenon, ['TC'])
         setComboOptions(self.comeFrom, ['OBS', 'FCST'])
         self.advisoryParser = TyphoonAdvisoryParser
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
-
-    def rules(self, state, previous, changed, source):
-        super().rules(state, previous, changed, source)
-        typhoonRules(
-            state,
-            previous,
-            changed,
-            source,
-            hasDurations=self.state.durations is not None,
-            calcForecast=self.state.calcForecastPosition,
-        )
 
     def effect(self, changed, source):
         circleKeys = (
@@ -838,7 +742,7 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
             getattr(self.state, key) != getattr(self.pipeline.previous, key)
             for key in circleKeys
         )
-        if source not in ('map', 'clear', 'system') and circleChanged:
+        if source not in ('map', 'clear', 'system', 'init') and circleChanged:
             self.handleCircleChange()
 
     def bindings(self):
@@ -855,8 +759,7 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
 
     def populate(self, state=None):
         if state is None:
-            self.pipeline.sync()
-            return
+            state = self.state
 
         super().populate(state)
         setLineText(self.name, state.name)
@@ -961,24 +864,14 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
         'intensityChange': 'NC',
     }
 
-    def __init__(self, state, conf=None):
-        super().__init__(state, conf=conf)
+    def __init__(self, pipeline, conf=None):
+        super().__init__(pipeline, conf=conf)
         self.setupUi(self)
         self.initialize()
         setComboOptions(self.phenomenon, ['ERUPTION', 'CLD'])
         setComboOptions(self.comeFrom, ['FCST', 'OBS'])
         self.advisoryParser = AshAdvisoryParser
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
-
-    def rules(self, state, previous, changed, source):
-        super().rules(state, previous, changed, source)
-        ashRules(
-            state,
-            previous,
-            changed,
-            source,
-            hasDurations=self.state.durations is not None,
-        )
 
     def bindings(self):
         return super().bindings() + [
@@ -991,8 +884,7 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
 
     def populate(self, state=None):
         if state is None:
-            self.pipeline.sync()
-            return
+            state = self.state
 
         super().populate(state)
         isEruption = bool(state.isEruption)
@@ -1035,18 +927,6 @@ class AirmetGeneral(SigmetGeneral):
 
     members = (ObservationPart, ForecastPart, AirmetFlightLevelPart, MovementPart)
 
-    # AIRMET coverage codes and the phenomena each one admits. A different
-    # vocabulary from the SIGMET intensities above, not a subset of them.
-    phenomena = {
-        'ISOL': ['CB', 'TCU', 'TS', 'TSGR'],
-        'OCNL': ['CB', 'TCU', 'TS', 'TSGR'],
-        'FRQ': ['CB', 'TCU'],
-        'MOD': ['TURB', 'ICE', 'MTW'],
-    }
-
-    descriptions = ['ISOL', 'OCNL', 'FRQ', 'MOD']
-    defaultPhenomena = ['CB', 'TCU', 'TS', 'TSGR']
-
     defaults = {
         'description': 'ISOL',
         'phenomenon': 'CB',
@@ -1059,8 +939,8 @@ class AirmetGeneral(SigmetGeneral):
 
 class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
 
-    def __init__(self, state, conf=None):
-        super().__init__(state, conf=conf)
+    def __init__(self, pipeline, conf=None):
+        super().__init__(pipeline, conf=conf)
         self.setupUi(self)
         self.cancelSequenceLine = self.cancelSequence.lineEdit()
         self.initialize()
@@ -1076,7 +956,7 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
         text = self.cancelSequence.itemText(index)
         self.pipeline.edit({'cancelIndex': index, 'cancelSequence': text}, source='user', force=True)
 
-    def editText(self, field, line, text, *, target=None):
+    def editText(self, field, line, text):
         if field == 'cancelSequence':
             upper = text.upper()
             if upper != text:
@@ -1084,32 +964,7 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
             self.pipeline.edit({'cancelSequence': upper, 'cancelIndex': None})
             return
 
-        super().editText(field, line, text, target=target)
-
-    def rules(self, state, previous, changed, source):
-        cancelRules(
-            state,
-            previous,
-            changed,
-            source,
-            resolveValid=self.findValid,
-            adjustBeginning=self.adjustCancelTimes,
-        )
-        super().rules(state, previous, changed, source)
-
-    def adjustCancelTimes(self, state, cancelBegin, cancelEnd):
-        if state.isFieldAcceptable('cancelEndingTime', cancelEnd):
-            state.header.endingTime = cancelEnd
-
-        if state.isFieldAcceptable('cancelBeginningTime', cancelBegin):
-            start, _ = self.periodTime()
-            beginning = adjustCancelBeginning(
-                cancelBegin,
-                start,
-                state.header.endingTime,
-                utcnow(),
-            )
-            state.header.beginningTime = beginning.strftime('%d%H%M')
+        super().editText(field, line, text)
 
     def bindings(self):
         return super().bindings() + [
@@ -1120,13 +975,13 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
 
     def populate(self, state=None):
         if state is None:
-            self.pipeline.sync()
-            return
+            state = self.state
 
         super().populate(state)
         cancelIndex = state.cancelIndex
         cancelSequence = state.cancelSequence
         with QSignalBlocker(self.cancelSequence):
+            setComboOptions(self.cancelSequence, state.candidates)
             if cancelIndex is not None and 0 <= cancelIndex < self.cancelSequence.count():
                 if self.cancelSequence.currentIndex() != cancelIndex:
                     self.cancelSequence.setCurrentIndex(cancelIndex)
@@ -1157,13 +1012,15 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
             parser = sig.parser()
             options.append((parser.sequence(), parser.validTime()))
 
-        with QSignalBlocker(self.cancelSequence):
-            setComboOptions(self.cancelSequence, options)
-
         if options:
-            self.pipeline.edit({'cancelIndex': 0, 'cancelSequence': options[0][0]}, source='seed', force=True)
+            self.pipeline.edit({
+                'candidates': options,
+                'cancelIndex': 0,
+                'cancelSequence': options[0][0],
+            }, source='seed', force=True)
         else:
             self.pipeline.edit({
+                'candidates': [],
                 'cancelIndex': None,
                 'cancelSequence': '',
                 'cancelBeginningTime': '',
@@ -1172,31 +1029,19 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
 
     def findValid(self, sequence):
         """The valid period of the addressed record, by combo row index or by
-        typed sequence text. The row tells same-numbered records apart; the
-        text can only ever reach the first match."""
-        combo = self.cancelSequence
-        if isinstance(sequence, int):
-            if 0 <= sequence < combo.count():
-                return combo.itemData(sequence)
-        else:
-            for row in range(combo.count()):
-                if combo.itemText(row) == sequence:
-                    return combo.itemData(row)
+        typed sequence text."""
+        return self.state.resolveValid(sequence)
 
 
 class SigmetCustom(BaseSigmet, Ui_sigmet_custom.Ui_Editor):
 
-    def __init__(self, state, conf=None):
-        super().__init__(state, conf=conf)
+    def __init__(self, pipeline, conf=None):
+        super().__init__(pipeline, conf=conf)
         self.setupUi(self)
         self.setupApiSign()
         self.initialize()
         self.upperTextEdit()
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
-
-    def rules(self, state, previous, changed, source):
-        super().rules(state, previous, changed, source)
-        customRules(state, previous, changed, source)
 
     def bindSignal(self):
         super().bindSignal()
@@ -1204,8 +1049,7 @@ class SigmetCustom(BaseSigmet, Ui_sigmet_custom.Ui_Editor):
 
     def populate(self, state=None):
         if state is None:
-            self.pipeline.sync()
-            return
+            state = self.state
 
         super().populate(state)
         setPlainText(self.text, state.text)

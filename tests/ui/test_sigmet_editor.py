@@ -20,6 +20,7 @@ from tafor.core.sigmet import SigmetDraft
 from tafor.core.sigmet.compose import validDuration
 from tafor.ui.dialogs import SigmetPresenter
 from tafor.ui.forms import SigmetAsh, SigmetCancel, SigmetCustom, SigmetGeneral
+from tafor.ui.forms.sigmet import translateError
 
 
 MOMENT = datetime.datetime(2026, 6, 10, 8, 0)
@@ -27,12 +28,17 @@ MOMENT = datetime.datetime(2026, 6, 10, 8, 0)
 
 @pytest.fixture
 def draft(conf):
-    return SigmetDraft(unit=conf.units.sigmetSpeed, length=conf.units.length)
+    return SigmetDraft(
+        fir=conf.firName,
+        airport=conf.airport,
+        unit=conf.units.sigmetSpeed,
+        length=conf.units.length,
+    )
 
 
 @pytest.fixture
 def general(qtbot, conf, draft, frozen_time):
-    widget = SigmetGeneral(state=draft.bodies['general'], conf=conf)
+    widget = SigmetGeneral(pipeline=draft.pipelines['general'], conf=conf)
     begin(widget, 1)
     qtbot.addWidget(widget)
     return widget
@@ -40,7 +46,7 @@ def general(qtbot, conf, draft, frozen_time):
 
 @pytest.fixture
 def custom(qtbot, conf, draft, frozen_time):
-    widget = SigmetCustom(state=draft.bodies['custom'], conf=conf)
+    widget = SigmetCustom(pipeline=draft.pipelines['custom'], conf=conf)
     begin(widget, 1)
     qtbot.addWidget(widget)
     return widget
@@ -48,7 +54,7 @@ def custom(qtbot, conf, draft, frozen_time):
 
 @pytest.fixture
 def cancel(qtbot, conf, draft, frozen_time):
-    widget = SigmetCancel(state=draft.bodies['cancel'], conf=conf)
+    widget = SigmetCancel(pipeline=draft.pipelines['cancel'], conf=conf)
     begin(widget, 1)
     qtbot.addWidget(widget)
     return widget
@@ -154,7 +160,7 @@ class TestSigmetGeneral:
 
     def test_validate_period_too_long_shows_a_message(self, general):
         seen = []
-        general.notified.connect(seen.append)
+        general.pipeline.notified.connect(lambda code, params: seen.append(translateError(code)))
         general.beginningTime.setText('100800')
         general.beginningTime.textEdited.emit('100800')
         general.endingTime.setText('102300')
@@ -174,24 +180,25 @@ class TestSigmetGeneral:
 
         assert general.beginningTime.text() == ''
 
-    def test_the_period_follows_the_drafts_span(self, general, draft):
+    def test_the_period_follows_the_drafts_span(self, cancel, draft):
         draft.select('typhoon')
+        draft.select('cancel')
 
-        begin(general, 1)
+        begin(cancel, 1)
 
-        assert general.span() == validDuration('WC')
-        assert general.state.durations[1] - general.state.durations[0] == datetime.timedelta(hours=6)
+        assert cancel.span() == validDuration('WC')
+        assert cancel.state.durations[1] - cancel.state.durations[0] == datetime.timedelta(hours=6)
 
     def test_the_header_renders_the_sequence_it_was_handed(self, general):
         begin(general, 7)
 
         assert general.sequence.text() == '7'
-        assert general.state.header.sequence == '7'
+        assert general.state.sequence == '7'
 
     def test_a_header_change_does_not_revert_the_parts_being_rendered(self, general):
         # The header is written before the parts. A header write must not
         # collect the parts from their old widgets and undo what populate() wrote.
-        general.state.header.sequence = '7'
+        general.state.sequence = '7'
         general.state.comeFrom = 'OBS'
         general.state.observedTime = '0750'
         general.state.flightLevelFormat = 'TOP'
@@ -382,12 +389,12 @@ class TestStage4SigmetPipeline:
         general.endingTime.editingFinished.emit()
 
         assert general.endingTime.text() == ''
-        assert general.state.header.endingTime == ''
+        assert general.state.endingTime == ''
         assert general.state.durations is None
 
     def test_flight_level_validation_clears_both_widget_and_state_and_notifies(self, general):
         seen = []
-        general.notified.connect(seen.append)
+        general.pipeline.notified.connect(lambda code, params: seen.append(translateError(code)))
         choose(general.format, '')
         general.base.setText('360')
         general.base.textEdited.emit('360')
@@ -417,7 +424,7 @@ class TestStage4SigmetPipeline:
         assert general.state.flightLevelBase == '120'
 
     def test_ash_populate_does_not_mutate_state_or_emit_content_changed(self, qtbot, conf, draft):
-        ash = SigmetAsh(state=draft.bodies['ash'], conf=conf)
+        ash = SigmetAsh(pipeline=draft.pipelines['ash'], conf=conf)
         qtbot.addWidget(ash)
         ash.state.phenomenon = 'CLD'
         ash.state.isEruption = False
@@ -425,7 +432,7 @@ class TestStage4SigmetPipeline:
         ash.state.flightLevelTop = '300'
 
         changed = []
-        ash.contentChanged.connect(lambda: changed.append(True))
+        ash.pipeline.changed.connect(lambda: changed.append(True))
 
         ash.populate()
 

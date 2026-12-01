@@ -277,7 +277,7 @@ class TestTafGroupOverlap:
 
     def messages(self, editor):
         """The editor addresses its notifications via showNotification();
-        groups emit periodFinished and the presenter reports overlap there."""
+        groups validate period on editingFinished and report overlap there."""
         seen = []
         editor.showNotification = lambda message: seen.append(message)
         return seen
@@ -304,7 +304,7 @@ class TestTafGroupOverlap:
                                          start + datetime.timedelta(hours=6))
 
         seen = self.messages(editor)
-        editor.becmg2.periodFinished.emit()
+        editor.becmg2.period.editingFinished.emit()
 
         assert seen == ['Change group time is overlap']
 
@@ -320,7 +320,7 @@ class TestTafGroupOverlap:
                                          start + datetime.timedelta(hours=8))
 
         seen = self.messages(editor)
-        editor.becmg2.periodFinished.emit()
+        editor.becmg2.period.editingFinished.emit()
 
         assert seen == []
 
@@ -336,7 +336,7 @@ class TestTafGroupOverlap:
                                          start + datetime.timedelta(hours=6))
 
         seen = self.messages(editor)
-        editor.becmg1.periodFinished.emit()
+        editor.becmg1.period.editingFinished.emit()
 
         assert seen == []
 
@@ -352,7 +352,7 @@ class TestTafGroupOverlap:
                                          start + datetime.timedelta(hours=6))
 
         seen = self.messages(editor)
-        editor.becmg1.periodFinished.emit()
+        editor.becmg1.period.editingFinished.emit()
 
         assert seen == []
 
@@ -368,7 +368,7 @@ class TestTafGroupOverlap:
                                          start + datetime.timedelta(hours=5))
 
         seen = self.messages(editor)
-        editor.fm.periodFinished.emit()
+        editor.fm.period.editingFinished.emit()
 
         assert seen == ['Change group time is overlap']
 
@@ -541,7 +541,7 @@ class TestTafGroupPeriodCommit:
         group = editor.becmg1
 
         changed = []
-        group.contentChanged.connect(lambda: changed.append(group.state.period))
+        group.pipeline.changed.connect(lambda: changed.append(group.state.period))
 
         group.period.setText('1009/10')
         group.period.textEdited.emit('1009/10')
@@ -1202,7 +1202,7 @@ class TestStage3Pipeline:
         third.tempTime.textEdited.emit(t3)
 
         changed = []
-        third.contentChanged.connect(lambda: changed.append(third.state.mode))
+        third.pipeline.changed.connect(lambda: changed.append(third.state.mode))
 
         # Initially max (20 -> min is 10, third is max=05): switching to min is valid;
         # switching back to max fails TEMP_MAX_LESS_MIN and clears value

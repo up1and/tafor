@@ -2,7 +2,7 @@ import datetime
 
 from tafor.core.models import Trend
 from tafor.core.parsers.metar import MetarParser
-from tafor.core.taf import TafDraft, TrendDraft
+from tafor.core.taf import TafDraft, TafFormValidator, TrendDraft, TrendFormValidator
 from tafor.core.taf.spec import SpecFC, SpecFT24, SpecFT30
 
 
@@ -296,3 +296,67 @@ class TestTrendDraft:
 
         assert d.state.isNosig is False
         assert d.isAcceptable() is False
+
+
+class TestHeadlessPipelineValidation:
+
+    def test_taf_draft_edits_validates_and_composes_without_qt(self):
+        d = TafDraft(SpecFC, unit='KT', icao='ZUUU', autoComplete=True, now=lambda: FROZEN)
+        d.begin(period='1009/1018')
+        notified = []
+        d.notified.connect(lambda code, params: notified.append((code, params)))
+
+        d.pipelines['primary'].edit({
+            'date': '100800',
+            'wind': '24008',
+            'gust': '10',
+            'visibility': '9999',
+            'cloud1': 'SCT020',
+            'cloud2': 'BKN020',
+        })
+        d.pipelines[('temp', 0)].edit({'value': '12', 'time': '1012'})
+        d.pipelines[('temp', 1)].edit({'value': 'M03', 'time': '1015'})
+
+        d.toggle('BECMG', 1)
+        d.toggle('BECMG', 2)
+        d.pipelines[('BECMG', 1)].edit({'period': '1011', 'wind': '30012'})
+        assert d.groups[('BECMG', 1)].period == '1011/1012'
+        assert d.pipelines[('BECMG', 1)].validate('period') == []
+
+        d.pipelines[('BECMG', 2)].edit({'period': '1011/1013', 'wind': '32015'})
+
+        issues = d.validate()
+        assert (TafFormValidator.GUST_SPEED_INSUFFICIENT, {}) in issues
+        assert (TafFormValidator.CLOUD_HEIGHT_CONFLICT, {}) in issues
+        assert (TafFormValidator.GROUP_OVERLAP, {}) in issues
+        assert notified == issues
+        assert d.primary.gust == ''
+        assert d.primary.cloud2 == ''
+        assert d.groups[('BECMG', 1)].period == ''
+        assert d.isAcceptable() is False
+
+        d.pipelines[('BECMG', 1)].edit({'period': '1010/1011'})
+        assert d.validate() == []
+        assert d.isAcceptable() is True
+        message = d.compose()
+        assert 'BECMG 1010/1011 30012KT' in message.text
+        assert 'BECMG 1011/1013 32015KT' in message.text
+
+    def test_trend_draft_validates_period_without_qt(self):
+        d = TrendDraft(now=lambda: FROZEN)
+        notified = []
+        d.notified.connect(lambda code, params: notified.append((code, params)))
+
+        d.pipeline.edit({'indicator': 'BECMG', 'isCavok': True, 'atChecked': True})
+        d.pipeline.edit({'period': '1400'})
+        issues = d.validate()
+
+        assert issues == [(TrendFormValidator.TREND_TIME_INVALID, {})]
+        assert notified == issues
+        assert d.state.period == ''
+        assert d.isAcceptable() is False
+
+        d.pipeline.edit({'period': '0930'})
+        assert d.validate() == []
+        assert d.isAcceptable() is True
+        assert d.compose().text == 'BECMG AT0930 CAVOK='

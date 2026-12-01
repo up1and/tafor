@@ -16,6 +16,10 @@ from tafor.core.taf.validator import (
     TrendFormValidator,
     parseTemperature,
     parseWindSpeed,
+    validateGroup,
+    validateSegment,
+    validateTemperature,
+    validateTrend,
 )
 from tafor.core.taf.compose import (
     amendSequence,

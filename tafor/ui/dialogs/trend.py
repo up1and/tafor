@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLayout
 from tafor.core.taf import TrendDraft
 from tafor.ui.dialogs.base import BaseEditor
 from tafor.ui.forms import TrendSegment
+from tafor.ui.forms.taf import translateError
 from tafor.ui.styles import mutedStyle
 
 
@@ -24,8 +25,10 @@ class TrendPresenter:
     def bindSignal(self):
         self.view.closed.connect(self.clear)
         self.view.submitted.connect(self.commit)
-        self.view.trend.contentChanged.connect(self.updateNextButton)
-        self.view.trend.notified.connect(lambda message: self.view.showNotification(message))
+        self.draft.changed.connect(self.updateNextButton)
+        self.draft.notified.connect(
+            lambda code, params: self.view.showNotification(translateError(code, **params))
+        )
 
     def hasAcceptableInput(self):
         return self.draft.isAcceptable()
@@ -34,7 +37,7 @@ class TrendPresenter:
         self.view.setNextEnabled(self.hasAcceptableInput())
 
     def commit(self):
-        self.view.trend.validate()
+        self.draft.validate()
 
         if self.hasAcceptableInput():
             self.view.finished.emit(self.compose())
@@ -50,11 +53,10 @@ class TrendPresenter:
         if parser is None or not parser.trends:
             return
 
-        self.view.trend.load(self.draft.load(parser.trends[0].tokens))
+        self.draft.load(parser.trends[0].tokens)
 
     def clear(self):
         self.draft.clear()
-        self.view.trend.populate()
         self.updateNextButton()
 
 
@@ -65,16 +67,16 @@ class TrendEditor(BaseEditor):
     def __init__(self, parent=None, sender=None, conf=None, context=None):
         super().__init__(parent, sender, conf, context)
         self.presenter = TrendPresenter(self, context, conf)
-        self.initUI(self.presenter.draft.state)
+        self.initUI(self.presenter.draft.pipeline)
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Trend Forecast'))
 
-    def initUI(self, state):
+    def initUI(self, pipeline):
         window = QWidget(self)
         layout = QVBoxLayout(window)
         layout.setSizeConstraint(QLayout.SetFixedSize)
         layout.setSpacing(18)
-        self.trend = TrendSegment(state=state, conf=self.conf, context=self.context)
+        self.trend = TrendSegment(pipeline=pipeline, conf=self.conf, context=self.context)
         layout.addWidget(self.trend)
         self.addBottomBox(layout)
         self.setLayout(layout)

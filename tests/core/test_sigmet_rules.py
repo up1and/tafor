@@ -7,6 +7,7 @@ from tafor.core.sigmet.rules import (
     ashRules,
     cancelRules,
     customRules,
+    descriptionOptions,
     filterCustomText,
     flightLevelFormats,
     flightLevelRules,
@@ -14,6 +15,7 @@ from tafor.core.sigmet.rules import (
     generalRules,
     movementRules,
     observationRules,
+    phenomenonOptions,
     typhoonRules,
 )
 
@@ -23,63 +25,52 @@ from tafor.core.sigmet.states import (
     SigmetCancelState,
     SigmetCustomState,
     SigmetGeneralState,
-    SigmetHeaderState,
     SigmetTyphoonState,
 )
 
 
-def _header(sequence='1', beginningTime='100810', endingTime='101210'):
-    return SigmetHeaderState(
-        sequence=sequence,
-        beginningTime=beginningTime,
-        endingTime=endingTime,
-    )
-
-
 def _generalState(**overrides):
-    headerFields = {'sequence', 'beginningTime', 'endingTime'}
-    header = _header(**{k: overrides.pop(k) for k in list(overrides) if k in headerFields})
-    state = SigmetGeneralState(
-        'KMH',
-        header,
-        description='EMBD',
-        phenomenon='TS',
-        intensityChange='NC',
-        comeFrom='FCST',
-        observedTime='',
-        hasForecast=False,
-        forecastTime='',
-        flightLevelFormat='TOP',
-        flightLevelBase='',
-        flightLevelTop='360',
-        direction='N',
-        speed='20',
-    )
-    for k, v in overrides.items():
-        setattr(state, k, v)
-    return state
+    defaults = {
+        'sequence': '1',
+        'beginningTime': '100810',
+        'endingTime': '101210',
+        'unit': 'KMH',
+        'description': 'EMBD',
+        'phenomenon': 'TS',
+        'intensityChange': 'NC',
+        'comeFrom': 'FCST',
+        'observedTime': '',
+        'hasForecast': False,
+        'forecastTime': '',
+        'flightLevelFormat': 'TOP',
+        'flightLevelBase': '',
+        'flightLevelTop': '360',
+        'direction': 'N',
+        'speed': '20',
+    }
+    defaults.update(overrides)
+    return SigmetGeneralState(**defaults)
 
 
 def _typhoonState(**overrides):
-    headerFields = {'sequence', 'beginningTime', 'endingTime'}
-    header = _header(**{k: overrides.pop(k) for k in list(overrides) if k in headerFields})
-    state = SigmetTyphoonState(
-        'KMH',
-        header,
-        length='KM',
-        phenomenon='TC',
-        name='YAGI',
-        comeFrom='OBS',
-        observedTime='',
-        hasForecast=False,
-        forecastTime='',
-        direction='N',
-        speed='20',
-        intensityChange='NC',
-    )
-    for k, v in overrides.items():
-        setattr(state, k, v)
-    return state
+    defaults = {
+        'sequence': '1',
+        'beginningTime': '100810',
+        'endingTime': '101210',
+        'unit': 'KMH',
+        'length': 'KM',
+        'phenomenon': 'TC',
+        'name': 'YAGI',
+        'comeFrom': 'OBS',
+        'observedTime': '',
+        'hasForecast': False,
+        'forecastTime': '',
+        'direction': 'N',
+        'speed': '20',
+        'intensityChange': 'NC',
+    }
+    defaults.update(overrides)
+    return SigmetTyphoonState(**defaults)
 
 
 class TestPureSigmetRulesModule:
@@ -147,30 +138,35 @@ class TestSigmetPartRules:
 
 class TestSigmetConcreteRules:
 
-    PHENOMENA = {
-        'EMBD': ['TS', 'TSGR'],
-        'SEV': ['TURB', 'ICE'],
-    }
+    def test_description_and_phenomenon_options_by_designator(self):
+        assert descriptionOptions('WS') == ('OBSC', 'EMBD', 'FRQ', 'SQL', 'SEV', 'HVY', 'RDOACT')
+        assert descriptionOptions('WA') == ('ISOL', 'OCNL', 'FRQ', 'MOD')
+
+        assert phenomenonOptions('WS', 'SEV') == ('TURB', 'ICE', 'ICE (FZRA)', 'MTW')
+        assert phenomenonOptions('WA', 'MOD') == ('TURB', 'ICE', 'MTW')
+        assert phenomenonOptions('WS', 'UNKNOWN') == ('TS', 'TSGR')
+        assert phenomenonOptions('WA', 'UNKNOWN') == ('CB', 'TCU', 'TS', 'TSGR')
 
     def test_general_rules_update_phenomenon_and_flight_level_format(self):
         previous = _generalState()
         state = _generalState(description='SEV')
 
-        generalRules(
-            state,
-            previous,
-            {'description'},
-            'user',
-            phenomenaMap=self.PHENOMENA,
-            defaultPhenomena=['TS', 'TSGR'],
-        )
+        generalRules(state, previous, {'description'}, 'user')
 
         assert state.phenomenon == 'TURB'
         assert state.flightLevelFormat == ''
         assert 'TOP' not in flightLevelFormats('TURB')
 
     def test_ash_rules_derive_is_eruption(self):
-        state = SigmetAshState('KMH', _header(), phenomenon='CLD', direction='N', comeFrom='FCST')
+        state = SigmetAshState(
+            sequence='1',
+            beginningTime='100810',
+            endingTime='101210',
+            unit='KMH',
+            phenomenon='CLD',
+            direction='N',
+            comeFrom='FCST',
+        )
         ashRules(state, state.snapshot(), {'phenomenon'}, 'user', hasDurations=False)
         assert state.isEruption is False
 
@@ -200,7 +196,7 @@ class TestSigmetConcreteRules:
 
     def test_custom_rules_filter_and_uppercase(self):
         assert filterCustomText('embd ts= #12/3') == 'EMBD TS 12/3'
-        state = SigmetCustomState(_header(), text='embd ts=')
+        state = SigmetCustomState(sequence='1', beginningTime='100810', endingTime='101210', text='embd ts=')
         customRules(state, state.snapshot(), {'text'}, 'user')
         assert state.text == 'EMBD TS'
 
@@ -212,17 +208,19 @@ class TestSigmetConcreteRules:
 
         def adjustBeginning(target, cancelBegin, cancelEnd):
             if cancelEnd:
-                target.header.endingTime = cancelEnd
+                target.endingTime = cancelEnd
             if cancelBegin:
-                target.header.beginningTime = adjustCancelBeginning(
+                target.beginningTime = adjustCancelBeginning(
                     cancelBegin,
                     now + datetime.timedelta(minutes=10),
-                    target.header.endingTime,
+                    target.endingTime,
                     now,
                 ).strftime('%d%H%M')
 
         state = SigmetCancelState(
-            _header(),
+            sequence='1',
+            beginningTime='100810',
+            endingTime='101210',
             cancelIndex=0,
             cancelSequence='2',
             cancelBeginningTime='',
@@ -238,5 +236,5 @@ class TestSigmetConcreteRules:
         )
         assert state.cancelBeginningTime == '100930'
         assert state.cancelEndingTime == '101430'
-        assert state.header.endingTime == '101430'
-        assert state.header.beginningTime == '100930'
+        assert state.endingTime == '101430'
+        assert state.beginningTime == '100930'

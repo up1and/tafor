@@ -2,6 +2,8 @@ import datetime
 import re
 
 from tafor.core.parsers.base import Pattern
+from tafor.core.taf.compose import groupSpan, normalizeTemperatureTime
+from tafor.core.taf.rules import formatTrendPeriod
 from tafor.core.utils.time import isOverlap, parseDayHour, parseTime, utcnow
 
 
@@ -358,3 +360,130 @@ class TrendFormValidator:
                 return TrendFormValidator.TREND_TIME_INVALID
 
         return None
+
+
+def validateSegment(state, scope):
+    """Validate one segment scope, returning ``(patch, issues)``."""
+    if getattr(state, 'isNosig', False):
+        return ({}, [])
+
+    if scope == 'gust':
+        if state.wind == '00000' or not state.accepted('gust'):
+            return ({}, [])
+        error = TafFormValidator.checkGust(state)
+        if error:
+            return ({'gust': ''}, [(error, {})])
+        return ({}, [])
+
+    if scope in ('weather', 'weatherWithIntensity'):
+        if state.isCavok:
+            return ({}, [])
+        error = TafFormValidator.checkWeather(state)
+        if error:
+            return ({scope: ''}, [(error, {})])
+        return ({}, [])
+
+    if scope in ('cloud1', 'cloud2', 'cloud3', 'cb'):
+        if state.isCavok or state.isNsc:
+            return ({}, [])
+        value = state.accepted(scope)
+        if not value:
+            return ({}, [])
+        error = TafFormValidator.checkCloud(state, value)
+        if error:
+            return ({scope: ''}, [(error, {})])
+        return ({}, [])
+
+    return ({}, [])
+
+
+def validateTemperature(state, primary, scope):
+    """Validate and normalize one temperature group scope."""
+    if scope == 'time':
+        text = state.accepted('time')
+        if not primary.period or not text:
+            return ({}, [])
+
+        error = TafFormValidator.checkTemperatureTime(
+            state,
+            primary.temperatures,
+            primary.durations,
+        )
+        if error:
+            return ({'time': ''}, [(error, {})])
+
+        time = parseDayHour(
+            text[:2],
+            text[2:],
+            primary.durations[0],
+            delta='month',
+        )
+        normalized = normalizeTemperatureTime(time, primary.durations)
+        if normalized and normalized != state.time:
+            return ({'time': normalized}, [])
+        return ({}, [])
+
+    if scope == 'value':
+        if not state.accepted('value'):
+            return ({}, [])
+
+        error = TafFormValidator.checkTemperature(state, primary.temperatures)
+        if error:
+            return ({'value': ''}, [(error, {})])
+        return ({}, [])
+
+    return ({}, [])
+
+
+def validateGroup(state, draft, scope):
+    """Validate a TAF change group segment including period and sibling overlap."""
+    if scope == 'period':
+        if state.indicator == 'FM':
+            error = TafFormValidator.checkFmPeriod(state, draft.primary)
+            if error:
+                return ({'period': ''}, [(error, {})])
+
+            error = TafFormValidator.checkFmOverlap(state, draft.selectedStates('BECMG'))
+            if error:
+                return ({'period': ''}, [(error, {})])
+            return ({}, [])
+
+        span = groupSpan(state.indicator, draft.spec)
+        error = TafFormValidator.checkGroupPeriod(state, draft.primary, span)
+        if error:
+            return ({'period': ''}, [(error, {'span': span})])
+
+        siblings = [s for s in draft.selectedStates(state.indicator) if s is not state]
+        error = TafFormValidator.checkGroupOverlap(state, siblings)
+        if error:
+            return ({'period': ''}, [(error, {})])
+        return ({}, [])
+
+    return validateSegment(state, scope)
+
+
+def validateTrend(state, scope, now=None):
+    """Validate a METAR Trend forecast segment including period normalization."""
+    if scope == 'period':
+        periodActive = (not state.isNosig) and any((state.atChecked, state.fmChecked, state.tlChecked))
+        if not periodActive:
+            return ({}, [])
+
+        period = state.period
+        if period and not state.isFieldAcceptable('period', period):
+            return ({}, [])
+
+        formatted = formatTrendPeriod(
+            period,
+            atChecked=state.atChecked,
+            fmChecked=state.fmChecked,
+            tlChecked=state.tlChecked,
+        )
+        error = TrendFormValidator.checkPeriod(formatted, now=now)
+        if error:
+            return ({'period': ''}, [(error, {})])
+        if formatted != period:
+            return ({'period': formatted}, [])
+        return ({}, [])
+
+    return validateSegment(state, scope)

@@ -22,6 +22,7 @@ from tafor.core.sigmet.rules import (
     ashRules,
     cancelRules,
     customRules,
+    descriptionOptions,
     filterCustomText,
     flightLevelFormats,
     flightLevelRules,
@@ -29,14 +30,15 @@ from tafor.core.sigmet.rules import (
     generalRules,
     movementRules,
     observationRules,
+    phenomenonOptions,
     typhoonRules,
 )
 from tafor.core.sigmet.states import (
+    MessageState,
     SigmetAshState,
     SigmetCancelState,
     SigmetCustomState,
     SigmetGeneralState,
-    SigmetHeaderState,
     SigmetTyphoonState,
 )
-from tafor.core.sigmet.validator import SigmetFieldSchema, SigmetFormValidator
+from tafor.core.sigmet.validator import SigmetFieldSchema, SigmetFormValidator, validateSigmet

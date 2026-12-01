@@ -96,7 +96,7 @@ class Ui_Editor(object):
         self.cloud3.setObjectName("cloud3")
         self.gridLayout.addWidget(self.cloud3, 2, 9, 1, 1)
         self.tempo3Checkbox = QtWidgets.QCheckBox(Editor)
-        self.tempo3Checkbox.setText("TEMPO3")
+        self.tempo3Checkbox.setText("TEMPO")
         self.tempo3Checkbox.setObjectName("tempo3Checkbox")
         self.gridLayout.addWidget(self.tempo3Checkbox, 6, 1, 1, 1)
         self.weather = QtWidgets.QComboBox(Editor)

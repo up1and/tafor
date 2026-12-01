@@ -1,22 +1,38 @@
+from tafor.core.events import Signal
 from tafor.core.models import Sigmet
-from tafor.core.sigmet.compose import category, composeHeading, validDuration
+from tafor.core.form import FormPipeline
+from tafor.core.sigmet.compose import (
+    adjustCancelBeginning,
+    category,
+    composeHeading,
+    validDuration,
+    validPeriod,
+)
+from tafor.core.sigmet.rules import (
+    ashRules,
+    cancelRules,
+    customRules,
+    generalRules,
+    typhoonRules,
+)
 from tafor.core.sigmet.states import (
     SigmetAshState,
     SigmetCancelState,
     SigmetCustomState,
     SigmetGeneralState,
-    SigmetHeaderState,
     SigmetTyphoonState,
 )
-from tafor.core.sigmet.validator import SigmetFieldSchema
-from tafor.core.utils.time import utcnow
+from tafor.core.sigmet.validator import SigmetFieldSchema, validateSigmet
+from tafor.core.utils.time import parseTime, utcnow
 
 
 class SigmetDraft:
-    """What the editor is drafting: which product, which form, and all states.
+    """What the editor is drafting: which product, which form, and all states
+    and pipelines.
 
-    Qt-free. Owns the shared document header and all six form body states
-    (with their field schemas) so the full document state tree can be built and
+    Qt-free. Owns the active product designator and all six form body states
+    (each carrying its own flat header fields, schema, and pipeline) so the
+    full document state tree can be built, edited, derived, validated, and
     tested without widgets.
     """
 
@@ -40,33 +56,146 @@ class SigmetDraft:
             raise ValueError('Initial form must be a product form: {!r}'.format(form))
 
         self.form = form
+        self.designator = self.products[form]
         self.fir = fir
         self.airport = airport
         self.bulletinNumber = bulletinNumber
         self.now = now
-        self.header = SigmetHeaderState(designator=self.products[form])
 
         schema = SigmetFieldSchema()
         self.bodies = {
-            'general': SigmetGeneralState(unit=unit, header=self.header, schema=schema),
-            'typhoon': SigmetTyphoonState(unit=unit, length=length, header=self.header, schema=schema),
-            'ash': SigmetAshState(unit=unit, header=self.header, schema=SigmetFieldSchema(speedRange=(1, 200))),
+            'general': SigmetGeneralState(designator=self.products['general'], unit=unit, schema=schema),
+            'typhoon': SigmetTyphoonState(designator=self.products['typhoon'], unit=unit, length=length, schema=schema),
+            'ash': SigmetAshState(designator=self.products['ash'], unit=unit, schema=SigmetFieldSchema(speedRange=(1, 200))),
             'airmet': SigmetGeneralState(
+                designator=self.products['airmet'],
                 unit=unit,
-                header=self.header,
                 schema=SigmetFieldSchema(baseRange=(1, 100), topRange=(1, 150)),
             ),
-            'cancel': SigmetCancelState(header=self.header, schema=schema),
-            'custom': SigmetCustomState(header=self.header, schema=schema),
+            'cancel': SigmetCancelState(designator=self.designator, schema=schema),
+            'custom': SigmetCustomState(designator=self.designator, schema=schema),
         }
 
-    @property
-    def designator(self):
-        return self.header.designator
+        self.changed = Signal()
+        self.notified = Signal()
+        self.pipelines = {
+            name: FormPipeline(
+                body,
+                rules=self.formRules(name),
+                validator=lambda state, scope: validateSigmet(
+                    state,
+                    validDuration(state.designator),
+                    scope,
+                    now=self.now(),
+                ),
+                scopes=('period', 'flightLevelTop') if name in ('general', 'airmet', 'ash') else ('period',),
+            )
+            for name, body in self.bodies.items()
+        }
+
+        for pipeline in self.pipelines.values():
+            pipeline.changed.connect(self.changed.emit)
+            pipeline.notified.connect(self.notified.emit)
+
+    def applyHeaderRules(self, state):
+        state.area = self.fir.split()[0] if self.fir else ''
+        state.sign = category(state.designator)
+        state.icao = self.airport
+
+        if (
+            state.isFieldAcceptable('beginningTime', state.beginningTime)
+            and state.isFieldAcceptable('endingTime', state.endingTime)
+        ):
+            state.durations = (
+                parseTime(state.beginningTime),
+                parseTime(state.endingTime),
+            )
+        else:
+            state.durations = None
+
+    def adjustCancelTimes(self, state, cancelBegin, cancelEnd):
+        if state.isFieldAcceptable('cancelEndingTime', cancelEnd):
+            state.endingTime = cancelEnd
+
+        if state.isFieldAcceptable('cancelBeginningTime', cancelBegin):
+            now = self.now()
+            start, _ = validPeriod(state.designator, validDuration(state.designator), now)
+            beginning = adjustCancelBeginning(
+                cancelBegin,
+                start,
+                state.endingTime,
+                now,
+            )
+            state.beginningTime = beginning.strftime('%d%H%M')
+
+    def formRules(self, name):
+        if name in ('general', 'airmet'):
+            def rules(state, previous, changed, source):
+                self.applyHeaderRules(state)
+                generalRules(
+                    state,
+                    previous,
+                    changed,
+                    source,
+                    hasDurations=state.durations is not None,
+                )
+
+            return rules
+
+        if name == 'ash':
+            def rules(state, previous, changed, source):
+                self.applyHeaderRules(state)
+                ashRules(
+                    state,
+                    previous,
+                    changed,
+                    source,
+                    hasDurations=state.durations is not None,
+                )
+
+            return rules
+
+        if name == 'typhoon':
+            def rules(state, previous, changed, source):
+                self.applyHeaderRules(state)
+                typhoonRules(
+                    state,
+                    previous,
+                    changed,
+                    source,
+                    hasDurations=state.durations is not None,
+                    calcForecast=state.calcForecastPosition,
+                )
+
+            return rules
+
+        if name == 'cancel':
+            def rules(state, previous, changed, source):
+                cancelRules(
+                    state,
+                    previous,
+                    changed,
+                    source,
+                    resolveValid=state.resolveValid,
+                    adjustBeginning=self.adjustCancelTimes,
+                )
+                self.applyHeaderRules(state)
+
+            return rules
+
+        def rules(state, previous, changed, source):
+            self.applyHeaderRules(state)
+            customRules(state, previous, changed, source)
+
+        return rules
 
     @property
     def body(self):
         return self.bodies[self.form]
+
+    @property
+    def pipeline(self):
+        return self.pipelines[self.form]
 
     def select(self, form):
         """Switch to form; returns whether anything changed.
@@ -83,8 +212,13 @@ class SigmetDraft:
 
         self.form = form
         if form in self.products:
-            self.header.designator = self.products[form]
+            self.designator = self.products[form]
+        self.body.designator = self.designator
         return True
+
+    def validate(self):
+        """Validate the currently active form."""
+        return self.pipeline.validate()
 
     def compose(self, locations=None):
         """The message this draft is: heading, body, and nothing else.
@@ -111,8 +245,7 @@ class SigmetDraft:
         return self.body.isAcceptable()
 
     def clear(self):
-        """Empty the header and every form body."""
-        self.header.clear()
+        """Empty every form body."""
         for body in self.bodies.values():
             body.clear()
 

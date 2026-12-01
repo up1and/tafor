@@ -1,6 +1,36 @@
 import re
 
 
+sigmetPhenomena = {
+    'OBSC': ('TS', 'TSGR'),
+    'EMBD': ('TS', 'TSGR'),
+    'FRQ': ('TS', 'TSGR'),
+    'SQL': ('TS', 'TSGR'),
+    'SEV': ('TURB', 'ICE', 'ICE (FZRA)', 'MTW'),
+    'HVY': ('DS', 'SS'),
+    'RDOACT': ('CLD',),
+}
+
+airmetPhenomena = {
+    'ISOL': ('CB', 'TCU', 'TS', 'TSGR'),
+    'OCNL': ('CB', 'TCU', 'TS', 'TSGR'),
+    'FRQ': ('CB', 'TCU'),
+    'MOD': ('TURB', 'ICE', 'MTW'),
+}
+
+
+def descriptionOptions(designator='WS'):
+    """Return available description options for ``designator``."""
+    table = airmetPhenomena if designator == 'WA' else sigmetPhenomena
+    return tuple(table)
+
+
+def phenomenonOptions(designator, description):
+    """Return available phenomenon options for ``designator`` and ``description``."""
+    table = airmetPhenomena if designator == 'WA' else sigmetPhenomena
+    return table.get(description, next(iter(table.values())))
+
+
 def flightLevelFormats(phenomenon):
     """Return available flight level format options for ``phenomenon``."""
     if phenomenon in ('CB', 'TCU', 'TS', 'TSGR'):
@@ -32,12 +62,12 @@ def observationRules(state, previous, changed, source):
         return
 
     comeFrom = state.comeFrom
-    beginSuffix = state.header.beginningTime[2:]
+    beginSuffix = state.beginningTime[2:]
     if comeFrom == 'OBS':
         state.observedTime = beginSuffix
         return
 
-    prevSuffix = previous.header.beginningTime[2:]
+    prevSuffix = previous.beginningTime[2:]
     if state.observedTime in (beginSuffix, prevSuffix):
         state.observedTime = ''
 
@@ -52,7 +82,7 @@ def forecastRules(state, previous, changed, source, *, hasDurations=True):
         return
 
     if 'hasForecast' in changed or 'endingTime' in changed:
-        ending = state.header.endingTime
+        ending = state.endingTime
         if hasDurations and ending:
             state.forecastTime = ending[2:]
 
@@ -63,12 +93,10 @@ def generalRules(
     changed,
     source,
     *,
-    phenomenaMap,
-    defaultPhenomena,
     hasDurations=True,
 ):
     """Apply cross-field derivation rules for General/AIRMET SIGMET forms."""
-    phenomena = phenomenaMap.get(state.description, defaultPhenomena)
+    phenomena = phenomenonOptions(state.designator, state.description)
     if state.phenomenon not in phenomena:
         state.phenomenon = phenomena[0]
 

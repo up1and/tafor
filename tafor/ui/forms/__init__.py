@@ -8,7 +8,7 @@ from tafor.ui.forms.base import (
     setPlainText,
     setupFont,
 )
-from tafor.ui.forms.pipeline import FormPipeline
+from tafor.core.form import FormPipeline
 from tafor.ui.forms.sigmet import (
     AdvisoryImport,
     AirmetFlightLevelPart,
