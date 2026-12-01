@@ -4,7 +4,7 @@ import os
 from PyQt5.QtCore import QUrl
 from PyQt5.QtMultimedia import QSoundEffect
 
-from tafor import root
+from tafor.core.utils.common import installPath
 
 logger = logging.getLogger('tafor.sound')
 
@@ -35,8 +35,8 @@ class Sound:
         self._volume = volume if callable(volume) else (lambda: volume)
         self.loop = loop
         self.effect = QSoundEffect()
-        self.effect.setSource(QUrl.fromLocalFile(
-            os.path.join(root, 'resources', 'sounds', filename)))
+        path = installPath(os.path.join('sounds', filename))
+        self.effect.setSource(QUrl.fromLocalFile(path))
 
     def volume(self):
         """The channel's volume, in 0-100.

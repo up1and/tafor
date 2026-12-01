@@ -21,13 +21,12 @@ from PyQt5.QtGui import QGuiApplication
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtWidgets import QApplication, QStyleFactory
 
-from tafor import root
 from tafor.core.config import createConfig
 from tafor.core import setTranslator
 from tafor.core.models import createDatabase
 from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
-from tafor.core.utils.common import appInfo
+from tafor.core.utils.common import appInfo, installPath
 from tafor.core.utils.log import setupLogging
 from tafor.ui.fonts import uiFont
 from tafor.ui.main import (MainWindow, BoardPresenter, LayerPresenter,
@@ -210,7 +209,7 @@ def installTranslations(app):
     setTranslator(QCoreApplication.translate)
     translator = QTranslator(app)
     locale = QLocale.system().name()
-    path = os.path.join(root, 'resources', 'i18n', '{}.qm'.format(locale))
+    path = installPath(os.path.join('i18n', '{}.qm'.format(locale)))
     if translator.load(path):
         app.installTranslator(translator)
 

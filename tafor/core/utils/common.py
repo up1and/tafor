@@ -100,3 +100,18 @@ def resourcePath(relativePath):
 
 def iconPath(name):
     return resourcePath(os.path.join('icons', name))
+
+def installPath(relativePath):
+    """Resolve a replaceable file beside the executable, not in the bundle.
+
+    Tries the release layout (<root>/sounds) before the source one
+    (<root>/resources/sounds).
+    """
+    from tafor.core import root
+
+    for candidate in (os.path.join(root, relativePath),
+                      os.path.join(root, 'resources', relativePath)):
+        if os.path.exists(candidate):
+            return candidate
+
+    return os.path.join(root, relativePath)

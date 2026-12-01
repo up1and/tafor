@@ -118,21 +118,24 @@ def package():
     filename = 'tafor-{version}-{machine}.zip'.format(version=__version__, machine=machine)
     output = os.path.abspath(os.path.join(source, 'dist', filename))
 
+    resources = os.path.join(source, 'tafor', 'resources')
+
     def zipdir(path, package, extension=None):
-        for root, dirs, files in os.walk(path):
+        """Add a resource folder, keeping its own name as the archive prefix."""
+        for folder, _, files in os.walk(path):
             for file in files:
                 _, ext = os.path.splitext(file)
                 if extension and extension != ext:
-                        continue
+                    continue
 
-                filename = os.path.join(root, file)
-                arcname = os.path.relpath(os.path.join(root, file), os.path.join(path, '..'))
+                filename = os.path.join(folder, file)
+                arcname = os.path.relpath(filename, resources)
                 package.write(filename, arcname)
 
     with zipfile.ZipFile(output, 'w') as package:
         package.write(os.path.join(source, 'dist', 'tafor.exe'), 'tafor.exe')
-        zipdir(os.path.join(source, 'tafor', 'resources', 'sounds'), package)
-        zipdir(os.path.join(source, 'tafor', 'resources', 'i18n'), package, extension='.qm')
+        zipdir(os.path.join(resources, 'sounds'), package)
+        zipdir(os.path.join(resources, 'i18n'), package, extension='.qm')
 
     print('Output', output)
 

@@ -637,11 +637,20 @@ class FakeTranslator:
 class TestInstallTranslations:
 
     @pytest.fixture
-    def locale(self, monkeypatch):
+    def locale(self, monkeypatch, tmp_path):
+        """A tree with the translation beside the exe, as the archive lays it out.
+
+        The .qm is an operator-replaceable file that ships in i18n/ next to
+        tafor.exe, not inside the bundle, so that is where the fixture puts it.
+        """
         monkeypatch.setattr(core, 'translator', None)
+        monkeypatch.setattr(core, 'root', str(tmp_path))
         monkeypatch.setattr(app_module, 'QLocale', SimpleNamespace(
             system=lambda: SimpleNamespace(name=lambda: 'en_US')))
-        monkeypatch.setattr(app_module, 'root', '/root')
+        catalog = tmp_path / 'i18n'
+        catalog.mkdir()
+        (catalog / 'en_US.qm').write_bytes(b'x')
+        return tmp_path
 
     def test_a_shipped_translation_is_installed(self, locale, monkeypatch):
         translator = FakeTranslator()
@@ -652,8 +661,22 @@ class TestInstallTranslations:
         installTranslations(app)
 
         assert core.translator == app_module.QCoreApplication.translate
-        assert translator.loaded == os.path.join('/root', 'resources', 'i18n', 'en_US.qm')
+        assert translator.loaded == os.path.join(str(locale), 'i18n', 'en_US.qm')
         assert installed == [translator]
+
+    def test_the_source_tree_layout_is_read_when_the_flat_one_is_absent(self, locale, monkeypatch):
+        """Running from a checkout, the same files still live under resources/."""
+        flat = locale / 'i18n' / 'en_US.qm'
+        (locale / 'resources' / 'i18n').mkdir(parents=True)
+        flat.replace(locale / 'resources' / 'i18n' / 'en_US.qm')
+
+        translator = FakeTranslator()
+        monkeypatch.setattr(app_module, 'QTranslator', lambda app: translator)
+
+        installTranslations(SimpleNamespace(installTranslator=lambda t: None))
+
+        assert translator.loaded == os.path.join(
+            str(locale), 'resources', 'i18n', 'en_US.qm')
 
     def test_a_missing_translation_is_not_installed(self, locale, monkeypatch):
         monkeypatch.setattr(app_module, 'QTranslator', lambda app: FakeTranslator(found=False))
