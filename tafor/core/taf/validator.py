@@ -167,7 +167,7 @@ def checkCloud(state, lineValue):
     # between the ordinary cloud rows
     heights = [cloud[3:6] for cloud in clouds if not cloud.endswith('CB')]
     if len(heights) != len(set(heights)):
-        return translate('Core', 'Cloud cover with different oktas should not at the same height')
+        return translate('Core', 'Cloud layers with different amounts should not share a height')
 
     cloudCover = {'FEW': 1, 'SCT': 3, 'BKN': 5, 'OVC': 8}
     if cb:
@@ -185,7 +185,7 @@ def checkCloud(state, lineValue):
     if 'OVC' in covers:
         index = covers.index('OVC')
         if index + 1 < len(covers):
-            return translate('Core', 'No clouds should above overcast clouds')
+            return translate('Core', 'No cloud layer may be reported above an overcast layer')
 
     return None
 
@@ -222,7 +222,7 @@ def checkGroupOverlap(groupState, siblings):
 
     for sibling in siblings:
         if sibling.durations and isOverlap(groupState.durations, sibling.durations):
-            return translate('Core', 'Change group time is overlap')
+            return translate('Core', 'Change group times overlap')
 
     return None
 
@@ -247,7 +247,7 @@ def checkFmOverlap(groupState, siblings):
     time = groupState.durations[0]
     for sibling in siblings:
         if sibling.durations and sibling.durations[0] <= time <= sibling.durations[1]:
-            return translate('Core', 'Change group time is overlap')
+            return translate('Core', 'Change group times overlap')
 
     return None
 

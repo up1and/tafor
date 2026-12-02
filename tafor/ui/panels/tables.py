@@ -57,12 +57,12 @@ class ExportDialog(QDialog):
         applyCalendarStyle(self.startDate.calendarWidget())
         applyCalendarStyle(self.endDate.calendarWidget())
 
-        self.setWindowTitle(QCoreApplication.translate('DataTable', 'Export Records'))
-        self.startDateLabel.setText(QCoreApplication.translate('DataTable', 'Start Date'))
-        self.endDateLabel.setText(QCoreApplication.translate('DataTable', 'End Date'))
+        self.setWindowTitle(QCoreApplication.translate('Table', 'Export Records'))
+        self.startDateLabel.setText(QCoreApplication.translate('Table', 'Start Date'))
+        self.endDateLabel.setText(QCoreApplication.translate('Table', 'End Date'))
 
         self.saveButton = self.buttonBox.button(QDialogButtonBox.Save)
-        self.saveButton.setText(QCoreApplication.translate('DataTable', 'Export'))
+        self.saveButton.setText(QCoreApplication.translate('Table', 'Export'))
 
         self.setWindowModality(Qt.WindowModal)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
@@ -95,7 +95,7 @@ class ExportDialog(QDialog):
             self.countLabel.setText('')
             self.saveButton.setEnabled(False)
         else:
-            text = QCoreApplication.translate('DataTable', '{} records found')
+            text = QCoreApplication.translate('Table', '{} records found')
             text = text.format(count)
             self.countLabel.setText(text)
             self.saveButton.setEnabled(True)
@@ -110,7 +110,7 @@ class ExportDialog(QDialog):
         fmt = '%Y-%m-%d'
         start, end = self.startDate.date().toPyDate(), self.endDate.date().toPyDate()
         name = '{} {} {}.csv'.format(self.table.category, start.strftime(fmt), end.strftime(fmt))
-        title = QCoreApplication.translate('DataTable', 'Save as CSV')
+        title = QCoreApplication.translate('Table', 'Save as CSV')
         path = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
         filename, _ = QFileDialog.getSaveFileName(self, title, os.path.join(path, name), '(*.csv)')
 
@@ -181,13 +181,13 @@ class RecordTableModel(QAbstractTableModel):
         # The literals stay at the call site: lupdate extracts source strings
         # from translate() arguments, not from a table they are read out of.
         if section == 0:
-            return QCoreApplication.translate('DataTable', 'Type')
+            return QCoreApplication.translate('Table', 'Type')
         if section == 1:
-            return QCoreApplication.translate('DataTable', 'Message Content')
+            return QCoreApplication.translate('Table', 'Message Content')
         if section == 2:
-            return QCoreApplication.translate('DataTable', 'Sent Time')
+            return QCoreApplication.translate('Table', 'Sent Time')
         if section == 3:
-            return QCoreApplication.translate('DataTable', 'Check')
+            return QCoreApplication.translate('Table', 'Check')
 
         return None
 
@@ -245,7 +245,7 @@ class CenteredIconDelegate(QStyledItemDelegate):
         painter.drawPixmap(rect, pixmap)
 
 
-class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
+class BaseDataTable(QWidget, Ui_main_table.Ui_Table):
 
     chartClicked = pyqtSignal()
     statusMessage = pyqtSignal(str, int)
@@ -256,6 +256,7 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
         self.perPage = 12
         self.extraColumnWidths = {}
         self.setupUi(self)
+
         self.records = RecordTableModel(self.displayText, self.rowColor, self)
         self.table.setModel(self.records)
         self.setupStyle()
@@ -438,7 +439,7 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
     def copySelected(self, index):
         QApplication.clipboard().setText(index.data())
         self.statusMessage.emit(
-            QCoreApplication.translate('MainWindow', 'Selected message has been copied'), 5000)
+            QCoreApplication.translate('Table', 'Selected message has been copied'), 5000)
 
     def view(self):
         message = self.selected

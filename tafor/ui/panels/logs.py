@@ -55,11 +55,11 @@ class LogPanel(QDialog):
         self.timer.timeout.connect(self.poll)
 
     def setupUi(self):
-        self.setWindowTitle(QCoreApplication.translate('LogPanel', 'View Logs'))
+        self.setWindowTitle(QCoreApplication.translate('MainWindow', 'View Logs'))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self.setMinimumSize(860, 480)
 
-        self.levelLabel = QLabel(QCoreApplication.translate('LogPanel', 'Level'))
+        self.levelLabel = QLabel(QCoreApplication.translate('MainWindow', 'Level'))
         self.levelBox = QComboBox()
         for name in ('DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'):
             # Numbers from the standard library's own level table --
@@ -73,15 +73,15 @@ class LogPanel(QDialog):
                 self.levelBox.addItem(name, level)
         self.levelBox.setCurrentText('INFO')
 
-        self.filterLabel = QLabel(QCoreApplication.translate('LogPanel', 'Filter'))
+        self.filterLabel = QLabel(QCoreApplication.translate('MainWindow', 'Filter'))
         self.filterEdit = QLineEdit()
         self.filterEdit.setPlaceholderText(
-            QCoreApplication.translate('LogPanel', 'Show lines containing'))
+            QCoreApplication.translate('MainWindow', 'Show lines containing'))
 
-        self.followBox = QCheckBox(QCoreApplication.translate('LogPanel', 'Follow'))
+        self.followBox = QCheckBox(QCoreApplication.translate('MainWindow', 'Follow'))
         self.followBox.setChecked(True)
         self.followBox.setToolTip(QCoreApplication.translate(
-            'LogPanel', 'Scroll to the newest line as it arrives'))
+            'MainWindow', 'Scroll to the newest line as it arrives'))
 
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)

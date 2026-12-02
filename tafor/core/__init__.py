@@ -12,6 +12,7 @@ root = basedir()
 translator = None
 
 def translate(context, text):
+    """`context` is the lookup key and must start with a capital letter"""
     if translator is None:
         return text
     return translator(context, text)

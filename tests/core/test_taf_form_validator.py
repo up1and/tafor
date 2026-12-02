@@ -111,7 +111,7 @@ class TestCheckCloud:
     def test_duplicate_height_rejected(self):
         state = SegmentState('MPS')
         state.clouds = ['FEW030', 'SCT030']
-        assert checkCloud(state, 'BKN030') == 'Cloud cover with different oktas should not at the same height'
+        assert checkCloud(state, 'BKN030') == 'Cloud layers with different amounts should not share a height'
 
     def test_cb_and_cloud_oktas_exceed(self):
         state = SegmentState('MPS')
@@ -167,7 +167,7 @@ class TestCheckCloud:
     def test_cloud_above_ovc_rejected(self):
         state = SegmentState('MPS')
         state.clouds = ['OVC030', 'BKN040']
-        assert checkCloud(state, 'FEW010') == 'No clouds should above overcast clouds'
+        assert checkCloud(state, 'FEW010') == 'No cloud layer may be reported above an overcast layer'
 
     def test_ordinary_stacking_passes(self):
         state = SegmentState('MPS')
@@ -227,7 +227,7 @@ class TestCheckGroupOverlap:
         error = checkGroupOverlap(
             group((datetime.datetime(2026, 6, 10, 10), datetime.datetime(2026, 6, 10, 12))),
             [group((datetime.datetime(2026, 6, 10, 11), datetime.datetime(2026, 6, 10, 13)))])
-        assert error == 'Change group time is overlap'
+        assert error == 'Change group times overlap'
 
     def test_touching_groups_pass(self):
         # isOverlap only reports a positive intersection
@@ -273,7 +273,7 @@ class TestCheckFmOverlap:
         error = checkFmOverlap(
             group((datetime.datetime(2026, 6, 10, 12), datetime.datetime(2026, 6, 10, 12)), indicator='FM'),
             [group((datetime.datetime(2026, 6, 10, 11), datetime.datetime(2026, 6, 10, 13)))])
-        assert error == 'Change group time is overlap'
+        assert error == 'Change group times overlap'
 
     def test_instant_outside_siblings_passes(self):
         error = checkFmOverlap(
@@ -286,7 +286,7 @@ class TestCheckFmOverlap:
         error = checkFmOverlap(
             group((datetime.datetime(2026, 6, 10, 13), datetime.datetime(2026, 6, 10, 13)), indicator='FM'),
             [group((datetime.datetime(2026, 6, 10, 13), datetime.datetime(2026, 6, 10, 15)))])
-        assert error == 'Change group time is overlap'
+        assert error == 'Change group times overlap'
 
 
 class TestCheckTemperatureTime:

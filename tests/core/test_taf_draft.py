@@ -327,8 +327,8 @@ class TestHeadlessPipelineValidation:
 
         messages = d.validate()
         assert 'Gust speed must be greater than wind speed by at least 5' in messages
-        assert 'Cloud cover with different oktas should not at the same height' in messages
-        assert 'Change group time is overlap' in messages
+        assert 'Cloud layers with different amounts should not share a height' in messages
+        assert 'Change group times overlap' in messages
         assert notified == messages
         assert d.primary.gust == ''
         assert d.primary.cloud2 == ''

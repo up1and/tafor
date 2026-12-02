@@ -73,7 +73,7 @@ class MetarParser(TafParser):
                     ]
 
                     if any(conditions):
-                        self.mark(e, 'fmtl', translate('Core', 'Trend time group is not correct'))
+                        self.mark(e, 'fmtl', translate('Core', 'Trend valid time is not correct'))
 
     @property
     def tips(self):

@@ -144,17 +144,17 @@ def test_metar_trend_time_group_out_of_range():
     m = MetarParser('METAR ZJHK 210900Z 14004MPS 4500 -RA BKN030 TEMPO TL0800 07005MPS=')
     m.validate()
 
-    assert 'Trend time group is not correct' in m.tips
+    assert 'Trend valid time is not correct' in m.tips
     assert m.trends[0].tokens['fmtl']['error'] is True
-    assert m.trends[0].tokens['fmtl']['tips'] == ['Trend time group is not correct']
+    assert m.trends[0].tokens['fmtl']['tips'] == ['Trend valid time is not correct']
     assert not m.isValid()
 
     m = MetarParser('METAR ZJHK 210900Z 14004MPS 4500 -RA BKN030 TEMPO TL1200 07005MPS=')
     m.validate()
 
-    assert 'Trend time group is not correct' in m.tips
+    assert 'Trend valid time is not correct' in m.tips
     assert m.trends[0].tokens['fmtl']['error'] is True
-    assert m.trends[0].tokens['fmtl']['tips'] == ['Trend time group is not correct']
+    assert m.trends[0].tokens['fmtl']['tips'] == ['Trend valid time is not correct']
 
 def test_metar_fm_tl_trend_period_overnight():
     m = MetarParser('METAR ZJHK 212300Z 14004MPS 4500 -RA BKN030 BECMG FM2330 TL0030 07005MPS=')

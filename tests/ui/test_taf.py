@@ -306,7 +306,7 @@ class TestTafGroupOverlap:
         seen = self.messages(editor)
         editor.becmg2.period.editingFinished.emit()
 
-        assert seen == ['Change group time is overlap']
+        assert seen == ['Change group times overlap']
 
     def test_touching_siblings_pass(self, editor, context):
         primary = self.openPeriod(editor)
@@ -370,7 +370,7 @@ class TestTafGroupOverlap:
         seen = self.messages(editor)
         editor.fm.period.editingFinished.emit()
 
-        assert seen == ['Change group time is overlap']
+        assert seen == ['Change group times overlap']
 
 
 class TestTafTemperatureIsRequired:
@@ -1055,7 +1055,7 @@ class TestTafFormDecoupling:
         editor.becmg2.period.textEdited.emit(p2)
 
         editor.submitted.emit()
-        assert editor.notificationArea.text() == 'Change group time is overlap'
+        assert editor.notificationArea.text() == 'Change group times overlap'
 
 
 class TestBaseSegmentPipeline:
@@ -1088,7 +1088,7 @@ class TestBaseSegmentPipeline:
         assert primary.cloud2.text() == ''
         assert primary.cloud1.text() == 'SCT020'
         assert primary.state.clouds == ['SCT020', 'BKN030CB']
-        assert editor.notificationArea.text() == 'Cloud cover with different oktas should not at the same height'
+        assert editor.notificationArea.text() == 'Cloud layers with different amounts should not share a height'
 
     def test_weather_activated_nsw_disables_and_clears_intensity(self, editor):
         editor.primary.becmg1Checkbox.click()
