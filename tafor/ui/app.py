@@ -131,7 +131,16 @@ class Application:
         self.app = app
         self.rpc = None
         self.workers = WorkerPool()
-        self.window = MainWindow(runtime.conf, runtime.context, runtime.repositories, self.workers)
+
+        worker, thread = self.workers.create(
+            TransmissionWorker, workerId='transmission', reusable=True
+        )
+        self.transmission = TransmissionQueue(worker, self.runtime.context.sequence, thread=thread)
+        self.transmission.dispatch.connect(worker.transmit)
+        worker.done.connect(self.transmission.finish)
+        self.window = MainWindow(
+            runtime.conf, runtime.context, runtime.repositories, self.workers, self.transmission
+        )
         self.presenters = [
             ReminderPresenter(self.window, self.runtime.context, self.runtime.conf),
             MessagePresenter(self.window, self.runtime.context, self.runtime.conf, self.runtime.repositories, self.workers),
@@ -144,14 +153,7 @@ class Application:
         ]
 
     def start(self):
-        # The single transmission line: the queue lives on the GUI thread,
-        # the resident worker does the blocking IO on its own thread
-        worker, thread = self.workers.create(TransmissionWorker, workerId='transmission', reusable=True)
-        queue = TransmissionQueue(worker, self.runtime.context.sequence)
-        queue.dispatch.connect(worker.transmit)
-        worker.done.connect(queue.finish)
-        self.runtime.context.transmission = queue
-        thread.start()
+        self.transmission.start()
 
         self.window.show()
         for presenter in self.presenters:
@@ -164,10 +166,9 @@ class Application:
         resources: the windows and the worker threads."""
         self.window.hideTray()
         self.window.closeDialogs()
-        if self.runtime.context.transmission is not None:
-            # the event loop is already gone: block until the wire goes
-            # quiet, then settle the in-flight job synchronously
-            self.runtime.context.transmission.stop()
+        # the event loop is already gone: block until the wire goes
+        # quiet, then settle the in-flight job synchronously
+        self.transmission.stop()
         self.workers.cleanup()
 
     def startRpc(self):
@@ -181,6 +182,7 @@ class Application:
             context=self.runtime.bridge,
             repositories=self.runtime.repositories,
             conf=self.runtime.conf,
+            transmission=self.transmission,
         )
         self.rpc, thread = self.workers.create(
             RpcWorker, server, workerId='rpc', reusable=True

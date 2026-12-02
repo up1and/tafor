@@ -54,7 +54,6 @@ def transmission(context):
     queue.dispatch.connect(lambda kind, text, params: calls.append(
         {'kind': kind, 'text': text, 'params': params}))
     queue.calls = calls
-    context.transmission = queue
     return queue
 
 
@@ -76,25 +75,25 @@ def answers(monkeypatch):
 
 
 @pytest.fixture
-def sender(qtbot, context, conf, database, monkeypatch):
+def sender(qtbot, context, conf, database, transmission, monkeypatch):
     monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
-    sender = TafSender(None, context, conf, repository=MessageRepository(database))
+    sender = TafSender(None, context, conf, repository=MessageRepository(database), transmission=transmission)
     qtbot.addWidget(sender)
     return sender
 
 
 @pytest.fixture
-def sigmetSender(qtbot, context, conf, database, monkeypatch):
+def sigmetSender(qtbot, context, conf, database, transmission, monkeypatch):
     monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
-    sender = SigmetSender(None, context, conf, repository=MessageRepository(database))
+    sender = SigmetSender(None, context, conf, repository=MessageRepository(database), transmission=transmission)
     qtbot.addWidget(sender)
     return sender
 
 
 @pytest.fixture
-def customSender(qtbot, context, conf, database, monkeypatch):
+def customSender(qtbot, context, conf, database, transmission, monkeypatch):
     monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
-    sender = CustomSender(None, context, conf, repository=MessageRepository(database))
+    sender = CustomSender(None, context, conf, repository=MessageRepository(database), transmission=transmission)
     qtbot.addWidget(sender)
     return sender
 

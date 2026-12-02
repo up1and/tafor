@@ -231,11 +231,12 @@ class Situation:
 
 class SenderPresenter:
 
-    def __init__(self, view, context, conf, repository=None):
+    def __init__(self, view, context, conf, repository=None, transmission=None):
         self.view = view
         self.context = context
         self.conf = conf
         self.repository = repository
+        self.transmission = transmission
         self.session = None
 
     def receive(self, message):
@@ -360,7 +361,7 @@ class SenderPresenter:
         parser = session.composed.parser if session.composed else None
         job = Job(session.message, session.line, parser=parser, settle=self.settle)
         session.job = job
-        self.context.transmission.submit(job)
+        self.transmission.submit(job)
 
     def confirmations(self, session):
         """Pre-send confirmations, checked in order; the first refusal aborts
@@ -486,7 +487,7 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
     backed = pyqtSignal()
     succeeded = pyqtSignal(bool)
 
-    def __init__(self, parent=None, context=None, conf=None, repository=None):
+    def __init__(self, parent=None, context=None, conf=None, repository=None, transmission=None):
         super().__init__(parent)
         self.context = context
         self.conf = conf
@@ -509,7 +510,7 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         self.cancelButton.setText(QCoreApplication.translate('Sender', 'Cancel'))
         self.printButton.setText(QCoreApplication.translate('Sender', 'Print'))
 
-        self.presenter = SenderPresenter(self, self.context, self.conf, repository)
+        self.presenter = SenderPresenter(self, self.context, self.conf, repository, transmission)
 
         self.buttonBox.accepted.connect(self.presenter.send)
         self.buttonBox.rejected.connect(self.cancel)
@@ -669,15 +670,15 @@ class TrendSender(BaseSender):
 
     pinnedProtocol = 'aftn'
 
-    def __init__(self, parent=None, context=None, conf=None, repository=None):
-        super().__init__(parent, context, conf, repository)
+    def __init__(self, parent=None, context=None, conf=None, repository=None, transmission=None):
+        super().__init__(parent, context, conf, repository, transmission)
         self.context.event.trendReloadRequested.connect(self.presenter.reload)
 
 
 class SigmetSender(BaseSender):
 
-    def __init__(self, parent=None, context=None, conf=None, repository=None):
-        super().__init__(parent, context, conf, repository)
+    def __init__(self, parent=None, context=None, conf=None, repository=None, transmission=None):
+        super().__init__(parent, context, conf, repository, transmission)
         self.graphic = PreviewPanel(
             self,
             projection=self.context.layer.projection(),
@@ -695,8 +696,8 @@ class CustomSender(BaseSender):
 
     pinnedProtocol = 'aftn'
 
-    def __init__(self, parent=None, context=None, conf=None, repository=None):
-        super().__init__(parent, context, conf, repository)
+    def __init__(self, parent=None, context=None, conf=None, repository=None, transmission=None):
+        super().__init__(parent, context, conf, repository, transmission)
         self.setModal(True)
         self.setWindowTitle(QCoreApplication.translate('Sender', 'Send Custom Message'))
 

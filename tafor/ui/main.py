@@ -641,7 +641,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
     reminderToggled = pyqtSignal(object, bool)
     messageSent = pyqtSignal()
 
-    def __init__(self, conf, context, repositories, workers, parent=None):
+    def __init__(self, conf, context, repositories, workers, transmission=None, parent=None):
         super().__init__(parent)
         self.conf = conf
         self.context = context
@@ -649,6 +649,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         # their own (the setting dialog, the export dialog). No default, so the
         # pool that owns the threads can only be created by the assembly root.
         self.workers = workers
+        self.transmission = transmission
         self.setupUi(self)
 
         self.sysInfo = QSysInfo.prettyProductName()
@@ -696,10 +697,10 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
     def setupSenders(self):
         repository = self.repositories.message
         self.settingDialog = SettingDialog(self, self.conf, self.context.sequence, self.workers)
-        self.tafSender = TafSender(self, self.context, self.conf, repository=repository)
-        self.trendSender = TrendSender(self, self.context, self.conf, repository=repository)
-        self.sigmetSender = SigmetSender(self, self.context, self.conf, repository=repository)
-        self.customSender = CustomSender(self, self.context, self.conf, repository=repository)
+        self.tafSender = TafSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
+        self.trendSender = TrendSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
+        self.sigmetSender = SigmetSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
+        self.customSender = CustomSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
 
     def setupEditors(self):
         self.tafEditor = TafEditor(self, self.tafSender, self.conf, self.context,

@@ -171,9 +171,10 @@ class MainResource:
 
 class StateResource:
 
-    def __init__(self, context, conf):
+    def __init__(self, context, conf, transmission=None):
         self.context = context
         self.conf = conf
+        self.transmission = transmission
 
     @falcon.before(authorize)
     def on_get(self, req, resp):
@@ -197,8 +198,7 @@ class StateResource:
             'file': {
                 'number': self.conf.fileSequenceNumber,
             },
-            'busy': bool(self.context.transmission and (
-                self.context.transmission.isBusy or self.context.transmission.pending)),
+            'busy': bool(self.transmission and self.transmission.isBusy),
             'time': falcon.http_now()
         }
         resp.media = data
@@ -399,13 +399,13 @@ class OthersResource(ResourceCollection):
         }
 
 
-def create_app(context, repositories, conf):
+def create_app(context, repositories, conf, transmission=None):
     """Build the falcon application with injectable dependencies.
     """
     middleware = [JSONComponent(), LoggerComponent()]
     app = falcon.App(middleware=middleware, cors_enable=True)
 
-    app.add_route('/api/state', StateResource(context, conf))
+    app.add_route('/api/state', StateResource(context, conf, transmission))
     app.add_route('/api/metars', MetarsResource(repositories.metar, conf))
     app.add_route('/api/tafs', TafsResource(repositories.taf, conf))
     app.add_route('/api/sigmets', SigmetsResource(repositories.sigmet, conf))

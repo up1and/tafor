@@ -505,7 +505,8 @@ class TestApplication:
 
     def test_the_window_gets_the_shared_collaborators(self, application, runtime):
         assert application.window.args == (
-            runtime.conf, runtime.context, runtime.repositories, application.workers)
+            runtime.conf, runtime.context, runtime.repositories,
+            application.workers, application.transmission)
 
     def test_the_window_shares_the_pool_that_owns_the_threads(self, application):
         # the pool is the only thing in the process that may create a worker,
@@ -551,12 +552,15 @@ class TestApplication:
         assert application.workers.cleaned == 1
 
     def test_start_creates_the_transmission_line_first(self, application, runtime):
-        application.start()
-
         request = application.workers.created[0]
         assert request.workerClass is app_module.TransmissionWorker
         assert request.kwargs == {'workerId': 'transmission', 'reusable': True}
-        assert isinstance(runtime.context.transmission, app_module.TransmissionQueue)
+        assert isinstance(application.transmission, app_module.TransmissionQueue)
+        assert not hasattr(runtime.context, 'transmission')
+        assert request.thread.started == 0
+
+        application.start()
+
         assert request.thread.started == 1
 
     def test_shutdown_stops_the_transmission_before_cleanup(self, application, runtime):
@@ -574,7 +578,7 @@ class TestApplication:
         application.startRpc()
 
         assert application.rpc is None
-        assert application.workers.created == []
+        assert len(application.workers.created) == 1
 
     def test_start_rpc_serves_the_bridge_on_a_reusable_worker(self, application, runtime, monkeypatch):
         runtime.conf.rpc = True
@@ -589,9 +593,10 @@ class TestApplication:
             'context': runtime.bridge,
             'repositories': runtime.repositories,
             'conf': runtime.conf,
+            'transmission': application.transmission,
         }
 
-        request = application.workers.created[0]
+        request = application.workers.created[-1]
         assert request.workerClass is app_module.RpcWorker
         assert request.args == (server,)
         assert request.kwargs == {'workerId': 'rpc', 'reusable': True}

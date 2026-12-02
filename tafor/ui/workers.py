@@ -299,16 +299,21 @@ class TransmissionQueue(QObject):
 
     dispatch = pyqtSignal(str, str, dict)   # kind, text, params
 
-    def __init__(self, worker, sequence, parent=None):
+    def __init__(self, worker, sequence, thread=None, parent=None):
         super().__init__(parent)
         self.worker = worker
         self.sequence = sequence
+        self.thread = thread
         self.jobs = deque()
         self.current = None
 
+    def start(self):
+        if self.thread is not None:
+            self.thread.start()
+
     @property
     def isBusy(self):
-        return self.current is not None
+        return self.current is not None or bool(self.jobs)
 
     @property
     def pending(self):
@@ -519,12 +524,6 @@ class ContextBridge(QObject):
             sigmet=SimpleNamespace(setState=self.sigmetNotification.emit),
         )
         self.other = SimpleNamespace(submit=self.otherMessage.emit)
-
-    @property
-    def transmission(self):
-        """Forwarded live: the queue is injected into the context by the
-        application assembly after the bridge exists"""
-        return self.context.transmission
 
     @property
     def sequence(self):

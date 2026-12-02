@@ -229,12 +229,6 @@ class TestContextBridge:
 
         assert received == ['transient message']
 
-    def test_forwards_transmission(self, qtbot, context):
-        context.transmission = object()
-        bridge = ContextBridge(context)
-
-        assert bridge.transmission is context.transmission
-
 
 class TestNetworkWorkers:
     """run() is called directly; the client functions are patched so no
@@ -427,6 +421,32 @@ class TestTransmissionQueue:
 
         queue.finish('')
         assert settled[1] == (following, '')
+
+    def test_is_busy_stays_true_while_settling_with_queued_jobs(self, qtbot, conf):
+        queue, calls = self.makeQueue(conf)
+        busyDuringSettle = []
+
+        first = self.makeJob(conf=conf, settle=lambda j, e: busyDuringSettle.append(queue.isBusy))
+        second = self.makeJob(conf=conf, settle=lambda j, e: busyDuringSettle.append(queue.isBusy))
+        queue.submit(first)
+        queue.submit(second)
+
+        queue.finish('')
+        assert busyDuringSettle == [True]
+
+        queue.finish('')
+        assert busyDuringSettle == [True, False]
+        assert not queue.isBusy
+
+    def test_start_starts_the_worker_thread_when_present(self, qtbot, conf):
+        worker = SimpleNamespace(prepare=lambda: None, stop=lambda: None, error='')
+        thread = SimpleNamespace(started=0, start=lambda: setattr(thread, 'started', thread.started + 1))
+
+        TransmissionQueue(worker, SequenceService(conf)).start()
+        queue = TransmissionQueue(worker, SequenceService(conf), thread=thread)
+        queue.start()
+
+        assert thread.started == 1
 
     def test_ftp_dispatch_carries_channel_params(self, qtbot, conf, monkeypatch):
         queue, calls = self.makeQueue(conf)

@@ -40,36 +40,31 @@ class FakeConf:
 
 
 class FakeTransmission:
-    """A stand-in for TransmissionQueue, which the real context only carries
-    once the application assembly has built one."""
+    """A stand-in for TransmissionQueue."""
 
     isBusy = False
-    pending = 0
 
 
-def makeContext(transmission=None):
+def makeContext():
     """The real AppContext, not a hand-built one.
 
     A stand-in used to be passed here, and it quietly provided context.other
     long after that attribute was deleted from AppContext -- so the custom
     message endpoint kept "passing" while raising AttributeError in production.
-    The context is real now; only the transmission queue is injected, because
-    it is None until ui/app.py assigns one. What create_app receives is the
-    ContextBridge wrapped around it, exactly like the production assembly:
-    ``other.submit`` exists only on the bridge, the single door the RPC
-    server shares with the workers.
+    What create_app receives is the ContextBridge wrapped around it, exactly
+    like the production assembly: ``other.submit`` exists only on the bridge,
+    the single door the RPC server shares with the workers.
     """
-    context = createContext(FakeConf())
-    context.transmission = transmission if transmission is not None else FakeTransmission()
-    return context
+    return createContext(FakeConf())
 
 
 def makeApp(repositories, conf, transmission=None):
     """create_app over the real context behind the ContextBridge."""
     return create_app(
-        context=ContextBridge(makeContext(transmission)),
+        context=ContextBridge(makeContext()),
         repositories=repositories,
         conf=conf,
+        transmission=transmission if transmission is not None else FakeTransmission(),
     )
 
 
@@ -132,12 +127,14 @@ def test_state_busy_while_transmitting(repositories):
     assert resp.json['busy'] is True
 
 
-def test_state_busy_with_pending_jobs(repositories):
-    transmission = FakeTransmission()
-    transmission.pending = 2
-    app = makeApp(repositories, FakeConf(), transmission=transmission)
+def test_state_busy_without_transmission(repositories):
+    app = create_app(
+        context=ContextBridge(makeContext()),
+        repositories=repositories,
+        conf=FakeConf(),
+    )
     resp = falcon.testing.TestClient(app).simulate_get('/api/state', headers=_auth())
-    assert resp.json['busy'] is True
+    assert resp.json['busy'] is False
 
 
 def test_authorize_required(client):

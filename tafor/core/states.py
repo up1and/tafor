@@ -576,7 +576,6 @@ class AppContext:
         self.flash = FlashService(self.event)
 
         # Utilities
-        self.transmission = None    # the TransmissionQueue, injected by ui/app.py
         self.license = LicenseService(conf)
 
 
