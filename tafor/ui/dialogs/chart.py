@@ -578,7 +578,8 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
             image.save(filepath, 'png')
 
     def setCalendar(self):
-        maxDate = QDate.currentDate()
+        now = self.clock()
+        maxDate = QDate(now.year, now.month, now.day)
         start = self.dateRange[0]
         date = QDate(start.year, start.month, start.day)
 
@@ -586,8 +587,8 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
         # updateDateRange; block the signals instead of disconnecting the slot.
         self.calendar.blockSignals(True)
         try:
-            self.calendar.calendarWidget().setSelectedDate(date)
             self.calendar.setMaximumDate(maxDate)
+            self.calendar.calendarWidget().setSelectedDate(date)
         finally:
             self.calendar.blockSignals(False)
 

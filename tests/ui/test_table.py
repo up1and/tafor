@@ -14,6 +14,7 @@ from PyQt5.QtGui import QColor
 
 from tafor.core.models import Taf
 from tafor.core.repositories import Repositories
+from tafor.core.utils.time import utcnow
 from tafor.ui.panels import ExportDialog, MetarTable, TafTable
 from tafor.ui.workers import WorkerPool
 
@@ -103,6 +104,11 @@ class RecordingPool:
     def create(self, workerClass, *args, **kwargs):
         self.created.append((workerClass, args, kwargs))
         return InertWorker(), InertThread()
+
+
+def utc_qdate():
+    today = utcnow().date()
+    return QDate(today.year, today.month, today.day)
 
 
 def seed_taf(database, text=TAF_TEXT, created=None, confirmed=None, type='FT'):
@@ -195,7 +201,7 @@ class TestTafTable:
 
     def test_next_at_last_page_steps_the_date(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
-        today = datetime.date.today()
+        today = utcnow().date()
         taf_table.setCalendar(QDate(today.year, today.month, today.day))
         assert taf_table.records.rowCount() == 1
 
@@ -209,11 +215,11 @@ class TestTafTable:
         assert taf_table.records.rowCount() == 1
 
     def test_set_calendar_filters_by_date(self, taf_table, database):
-        yesterday = datetime.datetime.utcnow() - datetime.timedelta(days=1)
+        yesterday = utcnow() - datetime.timedelta(days=1)
         seed_taf(database, TAF_TEXT, created=yesterday)
         seed_taf(database, AMD_TEXT)
 
-        today = QDate.currentDate()
+        today = utc_qdate()
         taf_table.setCalendar(today)
         assert taf_table.date == datetime.date(today.year(), today.month(), today.day())
         assert taf_table.records.rowCount() == 1
@@ -221,6 +227,22 @@ class TestTafTable:
         taf_table.setCalendar(None)
         assert taf_table.date is None
         assert taf_table.records.rowCount() == 2
+
+    def test_calendar_popup_uses_utc_today(self, taf_table, database, time_machine):
+        # 2026-06-10 23:30 UTC is already 2026-06-11 in UTC+8; the picker and
+        # its maximum date must stay on the UTC day to match stored records.
+        time_machine.move_to(datetime.datetime(2026, 6, 10, 23, 30, tzinfo=datetime.timezone.utc), tick=False)
+        seed_taf(database, TAF_TEXT, created=datetime.datetime(2026, 6, 10, 23, 30))
+        seed_taf(database, AMD_TEXT, created=datetime.datetime(2026, 6, 11, 0, 30))
+
+        taf_table.showCalendarPopup()
+        assert taf_table.calendarPopup.calendar.selectedDate() == QDate(2026, 6, 10)
+        assert taf_table.calendarPopup.calendar.maximumDate() == QDate(2026, 6, 10)
+        taf_table.calendarPopup.hide()
+
+        taf_table.setCalendar(QDate(2026, 6, 10))
+        assert taf_table.records.rowCount() == 1
+        assert taf_table.records.index(0, 1).data() == TAF_TEXT
 
     def test_update_info_button_follows_selection(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
@@ -312,7 +334,7 @@ class TestExportDialog:
         seed_taf(database, TAF_TEXT)
         dialog = taf_table.exportDialog
 
-        today = QDate.currentDate()
+        today = utc_qdate()
         dialog.startDate.setDate(today)
         dialog.endDate.setDate(today)
         dialog.updateExportStatus()
@@ -320,10 +342,24 @@ class TestExportDialog:
         assert dialog.saveButton.isEnabled()
         assert '1' in dialog.countLabel.text()
 
+    def test_show_event_defaults_to_utc_today(self, taf_table, database, time_machine):
+        time_machine.move_to(datetime.datetime(2026, 6, 10, 23, 30, tzinfo=datetime.timezone.utc), tick=False)
+        seed_taf(database, TAF_TEXT, created=datetime.datetime(2026, 6, 10, 23, 30))
+
+        dialog = taf_table.exportDialog
+        dialog.show()
+
+        assert dialog.startDate.date() == QDate(2026, 6, 1)
+        assert dialog.endDate.date() == QDate(2026, 6, 10)
+        assert dialog.endDate.maximumDate() == QDate(2026, 6, 10)
+        assert dialog.saveButton.isEnabled()
+        assert '1' in dialog.countLabel.text()
+        dialog.close()
+
     def test_export_writes_csv(self, taf_table, database, qtbot, tmp_path, monkeypatch):
         seed_taf(database, TAF_TEXT)
         dialog = taf_table.exportDialog
-        today = QDate.currentDate()
+        today = utc_qdate()
         dialog.startDate.setDate(today)
         dialog.endDate.setDate(today)
         dialog.updateExportStatus()
@@ -373,7 +409,7 @@ class TestExportWorkers:
         seed_taf(database, TAF_TEXT)
 
         dialog = table.exportDialog
-        today = QDate.currentDate()
+        today = utc_qdate()
         dialog.startDate.setDate(today)
         dialog.endDate.setDate(today)
         dialog.updateExportStatus()

@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (QDialog, QFileDialog, QWidget, QDialogButtonBox, QH
 
 from tafor.core.models import Metar, Sigmet, Taf
 from tafor.core.utils.common import iconPath
+from tafor.core.utils.time import utcnow
 from tafor.ui.qt import Ui_main_table
 from tafor.ui.fonts import fixedFont
 from tafor.ui.styles import applyCalendarStyle, mutedStyle
@@ -72,12 +73,13 @@ class ExportDialog(QDialog):
         self.saveButton.clicked.connect(self.exportToCsv)
 
     def showEvent(self, event):
-        today = QDate.currentDate()
+        now = utcnow()
+        today = QDate(now.year, now.month, now.day)
         start = QDate(today.year(), today.month(), 1)
-        self.startDate.setDate(start)
         self.startDate.setMaximumDate(today)
-        self.endDate.setDate(today)
+        self.startDate.setDate(start)
         self.endDate.setMaximumDate(today)
+        self.endDate.setDate(today)
 
         self.updateExportStatus()
 
@@ -301,8 +303,10 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
             self.setCalendar(None)
             return
 
-        self.calendarPopup.calendar.setSelectedDate(QDate.currentDate())
-        self.calendarPopup.calendar.setMaximumDate(QDate.currentDate())
+        now = utcnow()
+        today = QDate(now.year, now.month, now.day)
+        self.calendarPopup.calendar.setMaximumDate(today)
+        self.calendarPopup.calendar.setSelectedDate(today)
         self.calendarPopup.ensurePolished()
         self.calendarPopup.adjustSize()
         self.calendarPopup.show()

@@ -1,5 +1,7 @@
 import datetime
 
+from PyQt5.QtCore import QDate
+
 from tafor.core.models import Metar
 from tafor.ui.dialogs.chart import (
     ChartSpec,
@@ -642,4 +644,17 @@ class TestChartViewer:
 
         assert tooltip(2).endswith('-SHRA')
         assert tooltip(3).endswith('Ceiling: 1350 m')
+
+    def test_calendar_maximum_date_follows_utc_clock(self, qtbot, database):
+        from tafor.core.repositories import MetarRepository
+        from tafor.ui.dialogs import ChartViewer
+
+        def fixedClock():
+            return datetime.datetime(2026, 8, 31, 23, 30)
+
+        viewer = ChartViewer(None, repository=MetarRepository(database), clock=fixedClock)
+        qtbot.addWidget(viewer)
+        viewer.updateDateRange('latest')
+
+        assert viewer.calendar.maximumDate() == QDate(2026, 8, 31)
 
