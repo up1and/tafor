@@ -10,6 +10,8 @@ def validateFirBoundary(value):
     from shapely.geometry import Polygon
     try:
         boundaries = value if isinstance(value, list) else json.loads(value)
+        if not boundaries:
+            return isinstance(boundaries, list)
         boundary = Polygon(boundaries)
         return boundary.is_valid and not boundary.is_empty
     except (ValueError, TypeError):
@@ -37,9 +39,12 @@ class ConfigItem:
             return self
         return instance.manager.get(self.key, self.default)
     
-    def __set__(self, instance, value):
+    def validate(self, value):
         if self.validator and not self.validator(value):
             raise ValueError(f'Invalid value for {self.key}: {value}')
+
+    def __set__(self, instance, value):
+        self.validate(value)
 
         currentValue = instance.manager.get(self.key, self.default)
 
@@ -194,7 +199,6 @@ class Config:
     channelSequenceNumber = ConfigItem(
         'Communication/ChannelSequenceNumber',
         default='1',
-        scope='reload',
         groups=['core']
     )
     channelSequenceLength = ConfigItem(
@@ -205,8 +209,7 @@ class Config:
     )
     fileSequenceNumber = ConfigItem(
         'Communication/FileSequenceNumber',
-        default='1',
-        scope='reload'
+        default='1'
     )
     maxSendAddress = ConfigItem(
         'Communication/MaxSendAddress',
@@ -384,6 +387,28 @@ class ConfigRegistry(Config):
 
     def set(self, name, value):
         setattr(self, name, value)
+
+    def validate(self, values):
+        """Validate a mapping of attribute names to values without persisting."""
+        errors = {}
+        for attr, value in values.items():
+            item = getattr(type(self), attr, None)
+            if not isinstance(item, ConfigItem):
+                raise AttributeError(f'{type(self).__name__!r} object has no attribute {attr!r}')
+            try:
+                item.validate(value)
+            except ValueError as e:
+                errors[attr] = e
+        return errors
+
+    def apply(self, values):
+        """Validate every item before persisting any of them."""
+        errors = self.validate(values)
+        if errors:
+            raise ValueError('\n'.join(str(e) for e in errors.values()))
+
+        for attr, value in values.items():
+            self.set(attr, value)
 
     def __iter__(self):
         for attr in dir(type(self)):

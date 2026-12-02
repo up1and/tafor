@@ -213,3 +213,98 @@ def test_mock_config_instances_do_not_share_state():
 
     assert a.value('General/WindowsStyle') == 'Fusion'
     assert b.value('General/WindowsStyle') == 'System'
+
+
+def test_sequence_numbers_have_immediate_scope_and_do_not_trigger_reload():
+    conf = makeConf()
+    reloaded = []
+    conf.reloadRequired.connect(lambda: reloaded.append(True))
+
+    items = dict(conf)
+    assert items['channelSequenceNumber'].scope == 'immediate'
+    assert items['fileSequenceNumber'].scope == 'immediate'
+
+    conf.channelSequenceNumber = '2'
+    conf.fileSequenceNumber = '3'
+    conf.alarmVolume = 50
+    conf.emit()
+
+    assert reloaded == []
+
+
+def test_fir_boundary_validator_allows_empty_list_and_rejects_invalid_values():
+    conf = makeConf()
+
+    conf.firBoundary = []
+    assert conf.firBoundary == []
+
+    conf.firBoundary = '[]'
+    assert conf.firBoundary == []
+
+    conf.channel = 'AFTN'
+    conf.originatorAddress = 'YUSOYYXX'
+    conf.bulletinNumber = 'B001'
+    conf.sigmetAddress = 'YUSO3001'
+    conf.airport = 'YUSO'
+    conf.firName = 'SHANLON FIR'
+    conf.airmetAddress = 'YUSO3002'
+    assert conf.checkCompleteness('sigmet') is False
+
+    for bad in ('{}', 'null', 'not-a-json', '[[0, 0], [1, 1]]'):
+        with pytest.raises(ValueError):
+            conf.firBoundary = bad
+
+
+def test_apply_persists_all_values_atomically():
+    conf = makeConf()
+    reloaded = []
+    conf.reloadRequired.connect(lambda: reloaded.append(True))
+
+    conf.apply({
+        'airport': 'ZJHK',
+        'channel': 'ZJSA',
+        'alarmVolume': 45,
+    })
+
+    assert conf.airport == 'ZJHK'
+    assert conf.channel == 'ZJSA'
+    assert conf.alarmVolume == 45
+    conf.emit()
+    assert reloaded == [True]
+
+
+def test_apply_rejects_invalid_mapping_without_partial_writes():
+    conf = makeConf()
+    reloaded = []
+    conf.reloadRequired.connect(lambda: reloaded.append(True))
+
+    with pytest.raises(ValueError):
+        conf.apply({
+            'airport': 'ZJHK',
+            'channel': 'ZJSA',
+            'alarmVolume': 999,
+            'firBoundary': 'not json at all',
+        })
+
+    assert conf.airport == 'YUSO'
+    assert conf.channel == ''
+    assert conf.alarmVolume == 30
+    assert conf.firBoundary == []
+    conf.emit()
+    assert reloaded == []
+
+
+def test_apply_rejects_unknown_attribute_without_partial_writes():
+    conf = makeConf()
+    reloaded = []
+    conf.reloadRequired.connect(lambda: reloaded.append(True))
+
+    with pytest.raises(AttributeError):
+        conf.apply({
+            'airport': 'ZJHK',
+            'noSuchSetting': 'value',
+        })
+
+    assert conf.airport == 'YUSO'
+    conf.emit()
+    assert reloaded == []

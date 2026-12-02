@@ -122,7 +122,6 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
         self.importButton.clicked.connect(self.importConf)
         self.exportButton.clicked.connect(self.exportConf)
 
-        self.buttonBox.accepted.connect(self.save)
         self.buttonBox.button(QDialogButtonBox.Apply).clicked.connect(self.save)
 
         for name in ('alarm', 'taf', 'trend', 'sigmet'):
@@ -252,10 +251,12 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             'firBoundary': self.firBoundary,
         }
 
-    def save(self):
-        self.autoStart.setEnabled(self.runOnStart.isChecked())
+    def accept(self):
+        if self.save():
+            super().accept()
 
-        errors = []
+    def save(self):
+        values = {}
         for attr, control in self.bindings().items():
             # The sequence belongs to the transmission runtime. It is only
             # part of this save when the operator typed a new value; loading
@@ -264,10 +265,12 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
                 continue
 
             config = getattr(type(self.conf), attr)
-            value = self.getValue(config.default, control)
-            try:
-                self.conf.set(attr, value)
-            except ValueError as e:
+            values[attr] = self.getValue(config.default, control)
+
+        invalid = self.conf.validate(values)
+        if invalid:
+            errors = []
+            for attr, e in invalid.items():
                 logger.warning('Failed to save setting: %s', e)
                 if attr == 'firBoundary':
                     text = QCoreApplication.translate(
@@ -280,12 +283,15 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
                 if text not in errors:
                     errors.append(text)
 
-        self.channelSequenceNumber.setModified(False)
-        self.conf.emit()
-
-        if errors:
             title = QCoreApplication.translate('Settings', 'Format Error')
             QMessageBox.warning(self, title, '\n\n'.join(errors))
+            return False
+
+        self.conf.apply(values)
+        self.autoStart.setEnabled(self.runOnStart.isChecked())
+        self.channelSequenceNumber.setModified(False)
+        self.conf.emit()
+        return True
 
     def load(self):
         self.runOnStart.setChecked(self.autoStart.isEnabled())
@@ -356,7 +362,8 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
     def exportConf(self):
         filename = self.exportPath.text()
         try:
-            data = {attr: self.conf.get(attr) for attr in self.bindings()}
+            excluded = {'authToken', 'channelSequenceNumber'}
+            data = {attr: self.conf.get(attr) for attr in self.bindings() if attr not in excluded}
             with open(filename, 'w') as file:
                 json.dump(data, file)
 
@@ -370,9 +377,7 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             with open(filename) as file:
                 data = json.load(file)
 
-            for attr, value in data.items():
-                self.conf.set(attr, value)
-
+            self.conf.apply(data)
             self.conf.emit()
             self.load()
             self.statusMessage.emit(QCoreApplication.translate('Settings', 'Configuration has been imported'), 5000)

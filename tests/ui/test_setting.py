@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from PyQt5.QtWidgets import QMessageBox, QFileDialog
+from PyQt5.QtWidgets import QDialog, QMessageBox, QFileDialog
 
 from tafor.core.config import createConfig
 from tafor.core.states import SequenceService
@@ -178,6 +178,8 @@ class TestSetting:
         data = json.loads(file.read())
         assert data['airport'] == 'YUSO'
         assert data['bulletinNumber'] == 'NT36'
+        assert 'authToken' not in data
+        assert 'channelSequenceNumber' not in data
 
     def test_import(self, setting, conf, tmpdir):
         file = tmpdir.join('import.json')
@@ -292,6 +294,99 @@ class TestSetting:
         monkeypatch.setattr('tafor.ui.dialogs.setting.sys.argv', ['main.py'])
         adapter.setEnabled(True)
         assert registry.store['Tafor'] == '"C:/Python 311/python.exe" "{}"'.format(os.path.abspath('main.py'))
+
+    def test_saving_only_volume_after_sequence_advance_does_not_emit_reload(self, setting, conf):
+        reloaded = []
+        conf.reloadRequired.connect(lambda: reloaded.append(True))
+
+        conf.set('channelSequenceNumber', '2')
+        conf.set('fileSequenceNumber', '2')
+        setting.alarmVolume.setValue(45)
+
+        assert setting.save() is True
+        assert conf.alarmVolume == 45
+        assert reloaded == []
+
+    def test_save_is_atomic_when_validation_fails(self, setting, conf, qtbot, monkeypatch):
+        reloaded = []
+        restarted = []
+        warnings = []
+        conf.reloadRequired.connect(lambda: reloaded.append(True))
+        conf.restartRequired.connect(lambda: restarted.append(True))
+        monkeypatch.setattr(QMessageBox, 'warning', lambda *args, **kwargs: warnings.append(args))
+
+        autoStart = FakeAutoStart(enabled=False)
+        monkeypatch.setattr(setting, 'autoStart', autoStart)
+
+        setting.airport.setText('ZJHK')
+        setting.channel.setText('ZJSA')
+        setting.baudrate.setText('4800')
+        setting.runOnStart.setChecked(True)
+        setting.channelSequenceNumber.clear()
+        qtbot.keyClicks(setting.channelSequenceNumber, '7')
+        setting.firBoundary.setPlainText('not json at all')
+
+        assert setting.save() is False
+        assert len(warnings) == 1
+        assert conf.airport == 'YUSO'
+        assert conf.channel == 'YMC'
+        assert conf.baudrate == '2400'
+        assert conf.channelSequenceNumber == '1'
+        assert autoStart.calls == []
+        assert setting.channelSequenceNumber.isModified() is True
+        assert reloaded == []
+        assert restarted == []
+
+    def test_accept_keeps_dialog_open_when_validation_fails(self, setting, conf, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(QMessageBox, 'warning', lambda *args, **kwargs: warnings.append(args))
+
+        setting.airport.setText('ZJHK')
+        setting.firBoundary.setPlainText('not json at all')
+
+        setting.accept()
+        assert len(warnings) == 1
+        assert setting.result() != QDialog.Accepted
+        assert conf.airport == 'YUSO'
+
+        setting.firBoundary.setPlainText('[[0, 0], [1, 0], [1, 1], [0, 1]]')
+        setting.accept()
+        assert setting.result() == QDialog.Accepted
+        assert conf.airport == 'ZJHK'
+
+    def test_fresh_install_without_fir_boundary_can_save_settings(self, qtbot, pool, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(QMessageBox, 'warning', lambda *args, **kwargs: warnings.append(args))
+        monkeypatch.setattr('tafor.ui.dialogs.setting.WindowsAutoStart', FakeAutoStart)
+
+        settings = MockConfig()
+        settings.config.clear()
+        freshConf = createConfig(settings=settings)
+        dialog = SettingDialog(None, freshConf, SequenceService(freshConf), pool)
+        qtbot.addWidget(dialog)
+
+        dialog.airport.setText('ZJHK')
+        assert dialog.save() is True
+        assert warnings == []
+        assert freshConf.airport == 'ZJHK'
+
+    def test_import_is_atomic_when_validation_fails(self, setting, conf, tmpdir):
+        reloaded = []
+        conf.reloadRequired.connect(lambda: reloaded.append(True))
+
+        file = tmpdir.join('bad_import.json')
+        file.write(json.dumps({
+            'airport': 'ZJHK',
+            'firBoundary': 'not json at all',
+        }))
+        setting.importPath.setText(str(file))
+
+        setting.importConf()
+
+        assert conf.airport == 'YUSO'
+        assert setting.airport.text() == 'YUSO'
+        conf.emit()
+        assert reloaded == []
 
 
 class TestSettingWorkers:
