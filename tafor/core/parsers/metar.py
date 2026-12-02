@@ -1,6 +1,7 @@
 import re
 import datetime
 
+from tafor.core import translate
 from tafor.core.utils.time import parseTime, parseTimez
 from tafor.core.parsers.taf import MetarLexer, TafParser
 
@@ -21,7 +22,7 @@ class MetarParser(TafParser):
         if self.becmgs or self.tempos:
             self.trends = self.elements[1:]
             if 'NOSIG' in self.message:
-                self.mark(self.primary, 'nosig', 'nosig_with_trend')
+                self.mark(self.primary, 'nosig', translate('Core', 'NOSIG cannot coexist with BECMG or TEMPO'))
         elif 'NOSIG' in self.message:
             metar = self.primary.part.replace('NOSIG', '').strip()
             self.primary = self.lexer(metar)
@@ -59,7 +60,7 @@ class MetarParser(TafParser):
                 e.periods = self.primary.periods
 
     def _validateTrendTimes(self):
-        """趋势时间组校验：AT/FM/TL 的时间须落在主报文有效窗口内且时序自洽"""
+        """Validate trend time groups: AT/FM/TL times must fall within the primary validity window in chronological order."""
         for e in self.elements[1:]:
             if 'fmtl' in e.tokens:
                 text = e.tokens['fmtl']['text']
@@ -72,12 +73,12 @@ class MetarParser(TafParser):
                     ]
 
                     if any(conditions):
-                        self.mark(e, 'fmtl', 'trend_time_invalid')
+                        self.mark(e, 'fmtl', translate('Core', 'Trend time group is not correct'))
 
     @property
     def tips(self):
         if self.trendOnly:
-            # 发布趋势时主报文的违例只标红、不进提示
+            # When publishing trends, highlight primary report violations without adding them to tips
             return self.collectTips(self.trends)
         return super().tips
 

@@ -21,7 +21,9 @@ def test_nosig_contradicting_a_tempo_group_is_flagged():
     m = parse('METAR ZJHK 210900Z 14004MPS 4500 -RA BKN030 NOSIG TEMPO TL1020 07005MPS=')
 
     assert m.trends[0].sign == 'TEMPO'
-    assert m.primary.tokens['nosig']['error'] == ['nosig_with_trend']
+    assert m.primary.tokens['nosig']['error'] is True
+    assert m.primary.tokens['nosig']['tips'] == ['NOSIG cannot coexist with BECMG or TEMPO']
+    assert 'NOSIG cannot coexist with BECMG or TEMPO' in m.tips
     assert not m.isValid()
 
 

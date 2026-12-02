@@ -4,6 +4,7 @@ import logging
 
 from collections import OrderedDict
 
+from tafor.core import translate
 from tafor.core.utils.time import parsePeriod, parseTime, parseTimez
 from tafor.core.parsers.base import ParseError, MetarGrammar, TafGrammar, joinRendered, renderTokens
 
@@ -21,22 +22,6 @@ class TafValidator:
     grammarClass = TafGrammar
 
     combinationKeys = ['wind', 'vis', 'weather', 'cloud']
-
-    messages = {
-        'message_changed': '经过校验后的报文和原始报文有些不同',
-        'parse_failed': '报文无法被正确解析',
-        'vis_weather_required': '能见度小于 5000 米时应有天气现象',
-        'vis_low_weather_invalid': '能见度小于 1000 米，BR、-DZ 不能有',
-        'vis_mid_weather_invalid': '能见度大于 1000 米、小于 5000 米，FG、+DZ 不能有',
-        'vis_high_weather_invalid': '能见度大于 5000 米，FG、FU、BR、HZ、SA、DU 不能有',
-        'shower_needs_cb': '阵性降水应包含对流云',
-        'nsw_conflict': 'NSW 不能和其他天气现象同时存在',
-        'weather_conflict': 'BR，HZ，FG，FU 不能同时存在',
-        'cloud_second_layer_invalid': '云组第二层云量不能为 FEW',
-        'cloud_third_layer_invalid': '云组第三层云量不能为 FEW 或 SCT',
-        'nosig_with_trend': 'NOSIG 不能与 BECMG 或 TEMPO 同时存在',
-        'trend_time_invalid': '趋势时间组错误',
-    }
 
     def __init__(self, **kwargs):
 
@@ -309,17 +294,29 @@ class TafValidator:
 
             if 'NSW' in weathers:
                 if vis <= 5000:
-                    violations.append((key, 'vis_weather_required'))
+                    violations.append((
+                        key,
+                        translate('Core', 'Weather phenomena should be present when visibility is 5000 m or less')
+                    ))
 
             else:
                 if vis < 1000 and set(weathers) & set(['BR', '-DZ']):
-                    violations.append((key, 'vis_low_weather_invalid'))
+                    violations.append((
+                        key,
+                        translate('Core', 'BR and -DZ are not allowed when visibility is less than 1000 m')
+                    ))
 
                 if 1000 <= vis <= 5000 and set(weathers) & set(['FG', '+DZ']):
-                    violations.append((key, 'vis_mid_weather_invalid'))
+                    violations.append((
+                        key,
+                        translate('Core', 'FG and +DZ are not allowed when visibility is between 1000 m and 5000 m')
+                    ))
 
                 if vis > 5000 and set(weathers) & set(['FG', 'FU', 'BR', 'HZ', 'SA', 'DU']):
-                    violations.append((key, 'vis_high_weather_invalid'))
+                    violations.append((
+                        key,
+                        translate('Core', 'FG, FU, BR, HZ, SA, and DU are not allowed when visibility is greater than 5000 m')
+                    ))
 
         # Validate visibility and weather combinations
         if 'vis' in tokens:
@@ -338,31 +335,49 @@ class TafValidator:
             # Validate showery precipitation against convective clouds
             cloud = mixture['cloud']['text']
             if ('TS' in weather or ('SH' in weather and '-' not in weather)) and not ('CB' in cloud or 'TCU' in cloud):
-                violations.append(('weather', 'shower_needs_cb'))
+                violations.append((
+                    'weather',
+                    translate('Core', 'Showery precipitation should include convective clouds')
+                ))
 
             if 'NSW' in weathers and len(weathers) > 1:
-                violations.append(('weather', 'nsw_conflict'))
+                violations.append((
+                    'weather',
+                    translate('Core', 'NSW cannot coexist with other weather phenomena')
+                ))
 
             incompatible = set(weathers) & set(['BR', 'HZ', 'FG', 'FU'])
             if len(incompatible) > 1:
-                violations.append(('weather', 'weather_conflict'))
+                violations.append((
+                    'weather',
+                    translate('Core', 'BR, HZ, FG, and FU cannot coexist')
+                ))
 
         if 'cloud' in tokens:
             # Validate convective cloud presence when weather is showery
             weather = mixture['weather']['text']
             cloud = tokens['cloud']['text']
             if ('TS' in weather or ('SH' in weather and '-' not in weather)) and not ('CB' in cloud or 'TCU' in cloud):
-                violations.append(('cloud', 'shower_needs_cb'))
+                violations.append((
+                    'cloud',
+                    translate('Core', 'Showery precipitation should include convective clouds')
+                ))
 
             # Validate cloud amounts across layers
             clouds = [c for c in cloud.split() if not ('CB' in c or 'TCU' in c)]
 
             for i, cloud in enumerate(clouds):
                 if i == 1 and 'FEW' in cloud:
-                    violations.append(('cloud', 'cloud_second_layer_invalid'))
+                    violations.append((
+                        'cloud',
+                        translate('Core', 'The second cloud layer cannot be FEW')
+                    ))
 
                 if i == 2 and ('FEW' in cloud or 'SCT' in cloud):
-                    violations.append(('cloud', 'cloud_third_layer_invalid'))
+                    violations.append((
+                        'cloud',
+                        translate('Core', 'The third cloud layer cannot be FEW or SCT')
+                    ))
 
         return list(dict.fromkeys(violations))
 
@@ -414,12 +429,14 @@ class TafLexer:
                 items = [m.group() for m in pattern.finditer(part)]
                 self.tokens[key] = {
                     'text': ' '.join(items),
-                    'error': []
+                    'error': False,
+                    'tips': []
                 }
             else:
                 self.tokens[key] = {
                     'text': m.group(),
-                    'error': []
+                    'error': False,
+                    'tips': []
                 }
 
     def isValid(self):
@@ -582,35 +599,38 @@ class TafParser:
         if 'weather' not in self.reference:
             self.reference['weather'] = {
                 'text': 'NSW',
-                'error': []
+                'error': False,
+                'tips': []
             }
 
         if 'cavok' in self.reference:
             self.reference['vis'] = {
                 'text': '9999',
-                'error': []
+                'error': False,
+                'tips': []
             }
             self.reference['cloud'] = {
                 'text': 'NSC',
-                'error': []
+                'error': False,
+                'tips': []
             }
 
     def validate(self):
         """Run the validation pipeline on the parsed message."""
         if self.hasMessageChanged():
-            self.error = 'message_changed'
+            self.error = translate('Core', 'The validated message differs slightly from the original')
 
         try:
             for step in self.pipeline:
                 getattr(self, step)()
         except ParseError as e:
-            self.error = 'parse_failed'
+            self.error = translate('Core', 'Message cannot be parsed correctly')
             logger.error('message cannot be parsed correctly, {}, {}'.format(self.message, e))
 
     def _validatePrimary(self):
         """Validate the primary report against the reference"""
-        for key, code in self.validator.combination(self.reference, self.primary.tokens):
-            self.mark(self.primary, key, code)
+        for key, tip in self.validator.combination(self.reference, self.primary.tokens):
+            self.mark(self.primary, key, tip)
 
     def _validateGroups(self):
         """Validate the trend groups: single-element turnover, reference
@@ -627,7 +647,7 @@ class TafParser:
 
                     # Mark a transition error if invalid, unmarked, and not exempted
                     if not legal and not e.tokens[key]['error'] and not self.validator.skipTurnover(key, self.reference, e.tokens):
-                        self.mark(e, key, '{}_turnover'.format(key))
+                        self.mark(e, key)
 
                     if e.sign == 'BECMG' or e.sign.startswith('FM'):
                         if key == 'cavok':
@@ -638,28 +658,29 @@ class TafParser:
                             self.reference[key]['text'] = e.tokens[key]['text']
 
             # Validate multi-element combination rules against the current reference
-            for key, code in self.validator.combination(self.reference, e.tokens):
-                self.mark(e, key, code)
+            for key, tip in self.validator.combination(self.reference, e.tokens):
+                self.mark(e, key, tip)
 
-    def mark(self, element, key, code):
+    def mark(self, element, key, tip=None):
         if key in element.tokens:
-            element.tokens[key]['error'].append(code)
+            element.tokens[key]['error'] = True
+            if tip:
+                element.tokens[key]['tips'].append(tip)
         else:
-            self.error = code
+            self.error = tip or True
 
     @property
     def tips(self):
         return self.collectTips(self.elements)
 
     def collectTips(self, elements):
-        codes = {self.error} if self.error else set()
+        tips = [self.error] if isinstance(self.error, str) and self.error else []
         for e in elements:
             for t in e.tokens.values():
-                if t['error']:
-                    codes.update(t['error'])
+                if t.get('tips'):
+                    tips.extend(t['tips'])
 
-        messages = self.validator.messages
-        return [messages[code] for code in codes if code in messages]
+        return list(dict.fromkeys(tips))
 
     def isValid(self):
         """Return whether the message passes validation."""
