@@ -51,7 +51,6 @@ dev = [
     "pytest-cov",
     "pyinstaller",
     "alembic",
-    "colorama",
     "time-machine",
 ]
 

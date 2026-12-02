@@ -21,25 +21,16 @@ def renderTokens(tokens, style='plain', failed=False):
     """Render a sequence of tokens into a string.
 
     :param tokens: a sequence of token dicts with ``text`` and ``error`` keys
-    :param style: one of plain, terminal or html
+    :param style: one of plain or html
     :param failed: render every token as an error without touching the
         token dicts (message-level failure)
     :return: the rendered string
     """
-    if style == 'terminal':
-        from colorama import init, Fore
-        init(autoreset=True)
-
     elements = []
     for e in tokens:
         text = e['text']
-        if e['error'] or failed:
-            if style == 'html':
-                text = '<span style="color: red">{}</span>'.format(text)
-            elif style == 'terminal':
-                text = Fore.RED + text
-        elif style == 'terminal':
-            text = Fore.GREEN + text
+        if (e['error'] or failed) and style == 'html':
+            text = '<span style="color: red">{}</span>'.format(text)
 
         elements.append(text)
 

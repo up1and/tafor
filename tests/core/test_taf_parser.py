@@ -249,7 +249,6 @@ def test_render_and_reparse_roundtrip():
     text = m.renderer()
     d = TafParser(text)
     repr(m)
-    m.renderer('terminal')
 
     assert m.isValid()
     assert m.isAmended()

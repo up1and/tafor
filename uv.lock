@@ -932,7 +932,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "alembic" },
-    { name = "colorama" },
     { name = "pyinstaller" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -962,7 +961,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "alembic" },
-    { name = "colorama" },
     { name = "pyinstaller" },
     { name = "pytest" },
     { name = "pytest-cov" },

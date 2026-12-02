@@ -8,13 +8,7 @@ logger = logging.getLogger('tafor.parser.sigmet')
 
 
 class SigmetLexer:
-    """SIGMET 报文要素的解析器
-
-    :param part: 单行报文内容
-    :param grammar: 解析 SIGMET 报文的语法类
-    :param keywords: SIGMET 报文允许的关键字
-    :param kwargs: 额外参数
-    """
+    """Lexer for a single line of a SIGMET/AIRMET message."""
     grammarClass = SigmetGrammar
 
     defaultKeywords = ['OBSC', 'EMBD', 'FRQ', 'SQL', 'SEV', 'HVY',
@@ -69,7 +63,7 @@ class SigmetLexer:
         return bool(self.part)
 
     def parse(self, part):
-        """解析报文要素字符是否正确"""
+        """Tokenize the segment and mark unrecognized tokens."""
         if self.firCode and part.startswith(self.firCode):
             part = part[len(self.firCode):].strip()
             parts = [self.firCode] + part.split()
@@ -119,42 +113,32 @@ class SigmetLexer:
         return False
 
     def isValid(self):
-        """检查报文是否有错误
-
-        :return: 报文是否通过验证
-        """
+        """Return whether the segment has no token errors."""
         return all(not e['error'] for e in self.tokens)
 
     def renderer(self, style='plain'):
-        """将解析后的报文重新渲染
-
-        :param style:
-            * plain 纯字符串风格
-            * terminal 终端高亮风格
-            * html HTML 高亮风格
-        :return: 根据不同风格重新渲染的报文
-        """
+        """Render the segment as plain text or error-highlighted HTML."""
         if style == 'plain':
             return self.part
 
         return renderTokens(self.tokens, style)
 
 class SigmetParser:
-    """解析 SIGMET 报文
+    """Parse and validate a SIGMET/AIRMET message.
 
-    :param message: SIGMET 报文
-    :param lexer: 解析报文的类，默认 :class:`SigmetLexer`
+    :param message: raw SIGMET/AIRMET message
+    :param lexer: lexer class for segments, defaults to :class:`SigmetLexer`
 
-    使用方法::
+    Usage::
 
         p = SigmetParser('ZJSA SIGMET 1 VALID 310950/311350 ZJHK-
                         ZJSA SANYA FIR EMBD TS FCST WI N2030 E11118 - N2030 E10858 - N1913 E10911 - 
                         N1906 E11111 - N2030 E11118 TOP FL500 MOV NE 25KMH NC=')
 
-        # 报文字符是否通过验证
+        # Check whether the message passes token validation
         p.isValid()
 
-        # 报文重新渲染成 HTML 格式，并高亮标注出错误
+        # Render the message as HTML with errors highlighted
         p.renderer(style='html')
 
     """
@@ -182,7 +166,7 @@ class SigmetParser:
         self._analyse()
 
     def _analyse(self):
-        """拆分报头和报文内容"""
+        """Split the message into header line and report segments."""
         self.heading = None
         message = self.message.replace('=', '')
         splitPattern = re.compile(r'([A-Z]{4}-)')
@@ -387,7 +371,7 @@ class SigmetParser:
         return joinRendered([e.renderer() for e in self.elements])
 
     def isValid(self):
-        """报文是否通过验证"""
+        """Return whether every segment in the message is valid."""
         valids = [e.isValid() for e in self.elements]
         return all(valids)
 
@@ -395,13 +379,6 @@ class SigmetParser:
         return False
 
     def renderer(self, style='plain'):
-        """将解析后的报文重新渲染
-
-        :param style:
-            * plain 纯字符串风格
-            * terminal 终端高亮风格
-            * html HTML 高亮风格
-        :return: 根据不同风格重新渲染的报文
-        """
+        """Render the message as plain text or error-highlighted HTML."""
         outputs = [self.heading, self.firstline] + [e.renderer(style) for e in self.elements if e]
         return joinRendered([o for o in outputs if o], style)

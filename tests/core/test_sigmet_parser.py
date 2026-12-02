@@ -95,11 +95,12 @@ def test_sigmet_parser(fixtures_dir):
         assert result == html
 
 
-def test_repr_and_terminal_renderer():
-    s = SigmetParser('ZJSA SIGMET 1 VALID 311430/311830 ZJHK-\nZJSA SANYA FIR EMBD TS FCST N OF N16 TOP FL300 MOV N 30KMH NC=', firCode='ZJSA SANYA FIR', airportCode='ZJHK')
+def test_repr_and_plain_renderer():
+    message = 'ZJSA SIGMET 1 VALID 311430/311830 ZJHK-\nZJSA SANYA FIR EMBD TS FCST N OF N16 TOP FL300 MOV N 30KMH NC='
+    s = SigmetParser(message, firCode='ZJSA SANYA FIR', airportCode='ZJHK')
     repr(s)
-    s.renderer('terminal')
 
+    assert s.renderer() == message
     assert s.isValid()
     assert not s.hasMessageChanged()
 

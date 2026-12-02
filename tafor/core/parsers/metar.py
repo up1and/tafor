@@ -112,7 +112,6 @@ class MetarParser(TafParser):
 
         :param style:
             * plain plain string style
-            * terminal terminal highlight style
             * html HTML highlight style
         :param previous: the previous message; when given, words newly
             appearing in the primary report are marked in bold
