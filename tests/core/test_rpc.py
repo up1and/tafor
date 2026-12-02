@@ -9,9 +9,9 @@ import pytest
 
 import falcon
 import falcon.testing
-from sqlalchemy import create_engine
 
-from tafor.core.models import Base
+from tafor.core.models import Metar, Other, Sigmet, Taf, createDatabase
+from tafor.core.repositories import Repositories
 from tafor.core.rpc.api import authorize, create_app
 from tafor.core.states import createContext
 from tafor.ui.workers import ContextBridge, RpcWorker
@@ -64,26 +64,23 @@ def makeContext(transmission=None):
     return context
 
 
-def makeApp(engine, conf, transmission=None):
+def makeApp(repositories, conf, transmission=None):
     """create_app over the real context behind the ContextBridge."""
     return create_app(
         context=ContextBridge(makeContext(transmission)),
-        engine=engine,
+        repositories=repositories,
         conf=conf,
     )
 
 
 @pytest.fixture
-def engine():
-    engine = create_engine('sqlite:///:memory:')
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+def repositories(database):
+    return Repositories(database)
 
 
 @pytest.fixture
-def client(engine):
-    app = makeApp(engine, FakeConf())
+def client(repositories):
+    app = makeApp(repositories, FakeConf())
     return falcon.testing.TestClient(app)
 
 
@@ -104,12 +101,12 @@ def test_state_resource(client):
     assert data['address']['taf'] == 'YUSOYMYX'
 
 
-def test_state_read_rolls_the_counters_on_a_new_utc_day(engine, frozen_time, time_machine):
+def test_state_read_rolls_the_counters_on_a_new_utc_day(repositories, frozen_time, time_machine):
     conf = FakeConf()
     conf.channelSequenceNumber = '9'
     conf.fileSequenceNumber = '8'
     context = createContext(conf)
-    app = create_app(context=ContextBridge(context), engine=engine, conf=conf)
+    app = create_app(context=ContextBridge(context), repositories=repositories, conf=conf)
     client = falcon.testing.TestClient(app)
 
     # Same UTC day: the report is the stored series
@@ -127,18 +124,18 @@ def test_state_read_rolls_the_counters_on_a_new_utc_day(engine, frozen_time, tim
     assert conf.fileSequenceNumber == '1'
 
 
-def test_state_busy_while_transmitting(engine):
+def test_state_busy_while_transmitting(repositories):
     transmission = FakeTransmission()
     transmission.isBusy = True
-    app = makeApp(engine, FakeConf(), transmission=transmission)
+    app = makeApp(repositories, FakeConf(), transmission=transmission)
     resp = falcon.testing.TestClient(app).simulate_get('/api/state', headers=_auth())
     assert resp.json['busy'] is True
 
 
-def test_state_busy_with_pending_jobs(engine):
+def test_state_busy_with_pending_jobs(repositories):
     transmission = FakeTransmission()
     transmission.pending = 2
-    app = makeApp(engine, FakeConf(), transmission=transmission)
+    app = makeApp(repositories, FakeConf(), transmission=transmission)
     resp = falcon.testing.TestClient(app).simulate_get('/api/state', headers=_auth())
     assert resp.json['busy'] is True
 
@@ -159,7 +156,79 @@ def test_metars_resource(client):
     assert resp.json['metars'] == []
 
 
-def test_others_resource(client, engine):
+def test_metars_resource_returns_descending_items_and_pagination_links(client, database):
+    base = datetime.datetime(2026, 6, 10, 8, 0)
+    with database.session() as session:
+        for i in range(5):
+            session.add(Metar(
+                type='SA',
+                text='METAR ZJHK 100{}00Z 14004MPS 9999 FEW030='.format(i),
+                created=base + datetime.timedelta(minutes=i),
+            ))
+
+    resp = client.simulate_get('/api/metars', headers=_auth(), params={'page': '2', 'limit': '2'})
+    assert resp.status == falcon.HTTP_200
+    assert [m['message'] for m in resp.json['metars']] == [
+        'METAR ZJHK 100200Z 14004MPS 9999 FEW030=',
+        'METAR ZJHK 100100Z 14004MPS 9999 FEW030=',
+    ]
+    assert 'page=1' in resp.json['links']['prev']
+    assert 'limit=2' in resp.json['links']['prev']
+    assert 'page=3' in resp.json['links']['next']
+    assert 'limit=2' in resp.json['links']['next']
+
+
+def test_tafs_resource(client, database):
+    created = datetime.datetime(2026, 6, 10, 8, 0)
+    with database.session() as session:
+        session.add(Taf(
+            type='FC',
+            text='TAF ZJHK 100800Z 1009/1018 14004MPS 9999 FEW030=',
+            created=created,
+        ))
+
+    resp = client.simulate_get('/api/tafs', headers=_auth())
+    assert resp.status == falcon.HTTP_200
+    assert len(resp.json['tafs']) == 1
+    assert resp.json['tafs'][0]['type'] == 'FC'
+    assert resp.json['tafs'][0]['message'] == 'TAF ZJHK 100800Z 1009/1018 14004MPS 9999 FEW030='
+
+
+def test_sigmets_resource_filters_by_since(client, database):
+    older = datetime.datetime(2026, 6, 10, 7, 0)
+    boundary = datetime.datetime(2026, 6, 10, 8, 0)
+    newer = datetime.datetime(2026, 6, 10, 9, 0)
+    with database.session() as session:
+        session.add(Sigmet(type='WS', text='OLDER SIGMET=', created=older))
+        session.add(Sigmet(type='WS', text='BOUNDARY SIGMET=', created=boundary))
+        session.add(Sigmet(type='WS', text='NEWER SIGMET=', created=newer))
+
+    all_resp = client.simulate_get('/api/sigmets', headers=_auth())
+    assert all_resp.status == falcon.HTTP_200
+    assert [s['message'] for s in all_resp.json['sigmets']] == [
+        'NEWER SIGMET=',
+        'BOUNDARY SIGMET=',
+        'OLDER SIGMET=',
+    ]
+
+    since_resp = client.simulate_get(
+        '/api/sigmets',
+        headers=_auth(),
+        params={'since': falcon.dt_to_http(boundary)},
+    )
+    assert since_resp.status == falcon.HTTP_200
+    assert [s['message'] for s in since_resp.json['sigmets']] == ['NEWER SIGMET=']
+
+
+def test_sigmets_resource_invalid_since_is_400(client):
+    resp = client.simulate_get('/api/sigmets', headers=_auth(), params={'since': 'not-a-date'})
+    assert resp.status == falcon.HTTP_400
+
+
+def test_others_resource(client, database):
+    with database.session() as session:
+        session.add(Other(text='STORED CUSTOM=', source='api'))
+
     body = {
         'priority': 'UR',
         'address': 'YUSOYMYX',
@@ -169,7 +238,10 @@ def test_others_resource(client, engine):
     assert resp.status == falcon.HTTP_CREATED
     assert resp.json['type'] == 'other'
     assert resp.json['message']
-    assert client.simulate_get('/api/others', headers=_auth()).status == falcon.HTTP_200
+
+    get_resp = client.simulate_get('/api/others', headers=_auth())
+    assert get_resp.status == falcon.HTTP_200
+    assert [o['message'] for o in get_resp.json['others']] == ['STORED CUSTOM=']
 
 
 def test_others_resource_missing_fields_is_400_not_500(client):
@@ -194,7 +266,7 @@ def test_others_resource_missing_fields_is_400_not_500(client):
     assert resp.status == falcon.HTTP_400
 
 
-def test_others_resource_hands_the_message_to_the_sender(engine):
+def test_others_resource_hands_the_message_to_the_sender(repositories):
     """The endpoint's job is to hand the custom message over, not just to
     answer 201 -- a 201 with nothing emitted is the bug this covers."""
     context = createContext(FakeConf())
@@ -202,7 +274,7 @@ def test_others_resource_hands_the_message_to_the_sender(engine):
     context.event.otherMessageReceived.connect(received.append)
     app = create_app(
         context=ContextBridge(context),
-        engine=engine,
+        repositories=repositories,
         conf=FakeConf(),
     )
 
@@ -348,30 +420,32 @@ RPC_TEST_PORT = 9407
 
 
 def test_rpc_worker_stops_cleanly():
-    engine = create_engine('sqlite://')
-    app = makeApp(engine, FakeConf())
+    database = createDatabase(uri='sqlite:///:memory:')
+    app = makeApp(Repositories(database), FakeConf())
     worker = RpcWorker(app, port=RPC_TEST_PORT)
 
     # run() blocks; drive it on a plain thread like the QThread would
     thread = threading.Thread(target=worker.run, daemon=True)
     thread.start()
 
-    deadline = time.time() + 5
-    while time.time() < deadline:
-        try:
-            request = urllib.request.Request(
-                'http://127.0.0.1:{}/api/state'.format(RPC_TEST_PORT),
-                headers=_auth())
-            response = urllib.request.urlopen(request)
-            assert response.status == 200
-            break
-        except Exception:
-            time.sleep(0.1)
-    else:
-        pytest.fail('RPC server never came up')
-
-    worker.stop()
-    thread.join(timeout=5)
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                request = urllib.request.Request(
+                    'http://127.0.0.1:{}/api/state'.format(RPC_TEST_PORT),
+                    headers=_auth())
+                response = urllib.request.urlopen(request)
+                assert response.status == 200
+                break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            pytest.fail('RPC server never came up')
+    finally:
+        worker.stop()
+        thread.join(timeout=5)
+        database.engine.dispose()
 
     assert not thread.is_alive(), 'waitress run() did not return after close()'
 

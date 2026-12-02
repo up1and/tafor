@@ -46,7 +46,7 @@ class Repository:
     def __init__(self, database):
         self.database = database
 
-    def queryset(self, session, model, category=None, date=None, keywords=None):
+    def queryset(self, session, model, category=None, date=None, keywords=None, since=None):
         query = session.query(model).order_by(model.created.desc())
 
         if category == 'SIGMET':
@@ -59,15 +59,20 @@ class Repository:
             delta = datetime.timedelta(days=1)
             query = query.filter(and_(model.created >= date, model.created < date + delta))
 
+        if since:
+            query = query.filter(model.created > since)
+
         if keywords:
             words = [model.text.like('%' + word + '%') for word in keywords]
             query = query.filter(and_(*words))
 
         return query
 
-    def paginated(self, model, category=None, date=None, keywords=None, page=1, perPage=12, total=None):
+    def paginated(self, model, category=None, date=None, keywords=None, since=None, page=1, perPage=12, total=None):
         with self.database.session() as session:
-            queryset = self.queryset(session, model, category=category, date=date, keywords=keywords)
+            queryset = self.queryset(
+                session, model, category=category, date=date, keywords=keywords, since=since
+            )
             return paginate(queryset, page, perPage=perPage, total=total)
 
     def export(self, session, model, category=None, start=None, end=None):

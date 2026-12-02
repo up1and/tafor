@@ -44,3 +44,12 @@ class TestPaginated:
         assert pagination.pages == 3
         assert not pagination.hasNext
         assert len(pagination.items) == 6
+
+    def test_since_filters_strictly_after_timestamp(self, repository):
+        since = datetime.datetime(2026, 8, 1) + datetime.timedelta(hours=24)
+        pagination = repository.paginated(Metar, since=since, page=1, perPage=12)
+        assert pagination.total == 5
+        assert [item.created for item in pagination.items] == [
+            datetime.datetime(2026, 8, 1) + datetime.timedelta(hours=i)
+            for i in range(29, 24, -1)
+        ]

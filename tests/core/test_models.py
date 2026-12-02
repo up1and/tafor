@@ -1,7 +1,7 @@
 import datetime
 import json
 
-from tafor.core.models import Base, Metar, Other, MessageMixin, Sigmet, Taf, Trend
+from tafor.core.models import Base, Metar, Other, MessageMixin, Sigmet, Taf, Trend, createDatabase
 
 DECLARED_INDEXES = {
     'ix_metars_created',
@@ -77,3 +77,24 @@ class TestSigmetExpired:
     def test_missing_validity_reads_as_not_expired(self):
         sig = Sigmet(type='WS', text=self.NO_VALID)
         assert sig.isExpired() is False
+
+
+class TestDatabaseSession:
+
+    def test_nested_sessions_are_independent(self):
+        database = createDatabase(uri='sqlite:///:memory:')
+        try:
+            with database.session() as outer:
+                outer.add(Metar(type='SA', text='METAR OUTER='))
+                with database.session() as inner:
+                    assert inner is not outer
+                    inner.add(Metar(type='SA', text='METAR INNER='))
+                # Committing/closing the inner session must not discard or break
+                # the outer session's pending work.
+                assert outer.is_active
+
+            with database.session() as check:
+                texts = {m.text for m in check.query(Metar).all()}
+                assert texts == {'METAR OUTER=', 'METAR INNER='}
+        finally:
+            database.engine.dispose()

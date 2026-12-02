@@ -7,15 +7,12 @@ import falcon
 
 from uuid import uuid4
 
-from sqlalchemy.orm import sessionmaker, scoped_session
-
 from tafor.core import root
 from tafor.core.models import Metar, Other, Sigmet, Taf
 from tafor.core.parsers.metar import MetarParser
 from tafor.core.parsers.sigmet import SigmetParser
 from tafor.core.parsers.taf import TafParser
 from tafor.core.telegram.channels import createChannel
-from tafor.core.utils.pagination import paginate
 
 logger = logging.getLogger('tafor.rpc')
 
@@ -122,31 +119,6 @@ class JSONComponent:
                                    description='Could not decode the request body. The JSON was incorrect or not encoded as UTF-8.')
 
 
-class SQLAlchemySessionComponent:
-    """
-    Create a session for every request and close it when the request ends.
-    """
-
-    def __init__(self, db_engine):
-        self.engine = db_engine
-        self.session_factory = scoped_session(sessionmaker(bind=db_engine))
-
-    def process_resource(self, req, resp, resource, params):
-        if req.method == 'OPTIONS':
-            return
-
-        req.context['session'] = self.session_factory()
-
-    def process_response(self, req, resp, resource, req_succeeded):
-        if req.method == 'OPTIONS':
-            return
-
-        if req.context.get('session'):
-            if not req_succeeded:
-                req.context['session'].rollback()
-            req.context['session'].close()
-
-
 class MainResource:
 
     def on_get(self, req, resp):
@@ -244,7 +216,8 @@ class NotificationResource:
 
 class ResourceCollection:
 
-    def __init__(self, conf):
+    def __init__(self, repository, conf):
+        self.repository = repository
         self.conf = conf
 
     def args(self, req):
@@ -287,8 +260,7 @@ class MetarsResource(ResourceCollection):
     @falcon.before(authorize)
     def on_get(self, req, resp):
         page, limit = self.args(req)
-        queryset = req.context.get('session').query(Metar).order_by(Metar.created.desc())
-        pagination = paginate(queryset, page, perPage=limit)
+        pagination = self.repository.paginated(Metar, page=page, perPage=limit)
 
         metars = self.dump(pagination.items)
         links = self.links(req, pagination, '/api/metars')
@@ -304,8 +276,7 @@ class TafsResource(ResourceCollection):
     @falcon.before(authorize)
     def on_get(self, req, resp):
         page, limit = self.args(req)
-        queryset = req.context.get('session').query(Taf).order_by(Taf.created.desc())
-        pagination = paginate(queryset, page, perPage=limit)
+        pagination = self.repository.paginated(Taf, page=page, perPage=limit)
 
         tafs = self.dump(pagination.items)
         links = self.links(req, pagination, '/api/tafs')
@@ -323,17 +294,13 @@ class SigmetsResource(ResourceCollection):
         page, limit = self.args(req)
         since = req.get_param('since') or req.context.body.get('since')
 
-        queryset = req.context.get('session').query(Sigmet).order_by(Sigmet.created.desc())
-
         if since:
             try:
                 since = falcon.http_date_to_dt(since)
-            except Exception as e:
+            except Exception:
                 raise falcon.HTTPBadRequest(title='Invalid Parameter', description='Require RFC 1123 date string.')
 
-            queryset = queryset.filter(Sigmet.created > since)
-
-        pagination = paginate(queryset, page, perPage=limit)
+        pagination = self.repository.paginated(Sigmet, since=since, page=page, perPage=limit)
 
         sigmets = self.dump(pagination.items)
         links = self.links(req, pagination, '/api/sigmets')
@@ -346,16 +313,15 @@ class SigmetsResource(ResourceCollection):
 
 class OthersResource(ResourceCollection):
 
-    def __init__(self, context, conf):
-        super().__init__(conf)
+    def __init__(self, context, repository, conf):
+        super().__init__(repository, conf)
         self.context = context
 
     @falcon.before(authorize)
     def on_get(self, req, resp):
         page, limit = self.args(req)
 
-        queryset = req.context.get('session').query(Other).order_by(Other.created.desc())
-        pagination = paginate(queryset, page, perPage=limit)
+        pagination = self.repository.paginated(Other, page=page, perPage=limit)
 
         others = self.dump(pagination.items)
         links = self.links(req, pagination, '/api/others')
@@ -398,17 +364,17 @@ class OthersResource(ResourceCollection):
         }
 
 
-def create_app(context, engine, conf):
+def create_app(context, repositories, conf):
     """Build the falcon application with injectable dependencies.
     """
-    middleware = [JSONComponent(), LoggerComponent(), SQLAlchemySessionComponent(engine)]
+    middleware = [JSONComponent(), LoggerComponent()]
     app = falcon.App(middleware=middleware, cors_enable=True)
 
     app.add_route('/api/state', StateResource(context, conf))
-    app.add_route('/api/metars', MetarsResource(conf))
-    app.add_route('/api/tafs', TafsResource(conf))
-    app.add_route('/api/sigmets', SigmetsResource(conf))
-    app.add_route('/api/others', OthersResource(context, conf))
+    app.add_route('/api/metars', MetarsResource(repositories.metar, conf))
+    app.add_route('/api/tafs', TafsResource(repositories.taf, conf))
+    app.add_route('/api/sigmets', SigmetsResource(repositories.sigmet, conf))
+    app.add_route('/api/others', OthersResource(context, repositories.message, conf))
     app.add_route('/api/notifications', NotificationResource(context, conf))
 
     static = webui()

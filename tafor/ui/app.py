@@ -179,7 +179,7 @@ class Application:
 
         server = create_app(
             context=self.runtime.bridge,
-            engine=self.runtime.database.engine,
+            repositories=self.runtime.repositories,
             conf=self.runtime.conf,
         )
         self.rpc, thread = self.workers.create(

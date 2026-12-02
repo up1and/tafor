@@ -5,7 +5,7 @@ from uuid import uuid4
 from contextlib import contextmanager
 
 from sqlalchemy import Column, Index, Integer, String, Text, DateTime, create_engine
-from sqlalchemy.orm import sessionmaker, scoped_session, declarative_base
+from sqlalchemy.orm import sessionmaker, declarative_base
 
 from tafor.core import root
 from tafor.core.utils.time import utcnow
@@ -215,7 +215,7 @@ class Database:
     def __init__(self, engine):
         self.engine = engine
         # allow attribute access after session close
-        self.sessionFactory = scoped_session(sessionmaker(bind=self.engine, expire_on_commit=False))
+        self.sessionFactory = sessionmaker(bind=self.engine, expire_on_commit=False)
     
     @contextmanager
     def session(self):

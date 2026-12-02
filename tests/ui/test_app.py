@@ -587,7 +587,7 @@ class TestApplication:
 
         assert captured == {
             'context': runtime.bridge,
-            'engine': runtime.database.engine,
+            'repositories': runtime.repositories,
             'conf': runtime.conf,
         }
 
