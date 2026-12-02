@@ -225,6 +225,60 @@ def test_sigmets_resource_invalid_since_is_400(client):
     assert resp.status == falcon.HTTP_400
 
 
+@pytest.mark.parametrize('endpoint,params', [
+    ('/api/metars', {'page': 'abc'}),
+    ('/api/tafs', {'limit': 'xx'}),
+    ('/api/metars', {'page': '0'}),
+    ('/api/metars', {'page': '-1'}),
+    ('/api/metars', {'limit': '0'}),
+    ('/api/metars', {'limit': '-5'}),
+    ('/api/tafs', {'limit': '201'}),
+    ('/api/tafs', {'limit': '99999999'}),
+])
+def test_collection_invalid_query_pagination_is_400(client, endpoint, params):
+    resp = client.simulate_get(endpoint, headers=_auth(), params=params)
+    assert resp.status == falcon.HTTP_400
+
+
+def test_collection_limit_max_boundary_is_allowed(client):
+    resp = client.simulate_get('/api/metars', headers=_auth(), params={'limit': '200'})
+    assert resp.status == falcon.HTTP_200
+
+
+@pytest.mark.parametrize('body', [
+    {'page': 2, 'limit': 2},
+    {'page': '2', 'limit': '2'},
+])
+def test_collection_accepts_int_and_str_pagination_in_json_body(client, database, body):
+    base = datetime.datetime(2026, 6, 10, 8, 0)
+    with database.session() as session:
+        for i in range(5):
+            session.add(Metar(
+                type='SA',
+                text='METAR ZJHK 100{}00Z 14004MPS 9999 FEW030='.format(i),
+                created=base + datetime.timedelta(minutes=i),
+            ))
+
+    resp = client.simulate_get('/api/metars', headers=_auth(), json=body)
+    assert resp.status == falcon.HTTP_200
+    assert [m['message'] for m in resp.json['metars']] == [
+        'METAR ZJHK 100200Z 14004MPS 9999 FEW030=',
+        'METAR ZJHK 100100Z 14004MPS 9999 FEW030=',
+    ]
+
+
+@pytest.mark.parametrize('body', [
+    {'page': 'abc'},
+    {'page': 0},
+    {'page': True},
+    {'limit': 99999999},
+    {'limit': 1.5},
+])
+def test_collection_invalid_json_body_pagination_is_400(client, body):
+    resp = client.simulate_get('/api/metars', headers=_auth(), json=body)
+    assert resp.status == falcon.HTTP_400
+
+
 def test_others_resource(client, database):
     with database.session() as session:
         session.add(Other(text='STORED CUSTOM=', source='api'))

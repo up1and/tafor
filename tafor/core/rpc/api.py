@@ -27,6 +27,44 @@ def as_bool(body, name):
         msg = 'The value of the parameter must be "true" or "false".'
         raise falcon.errors.HTTPInvalidParam(msg, name)
 
+
+def as_int(body, name, min_value=None, max_value=None):
+    val = body.get(name)
+    if val is None:
+        return None
+
+    if isinstance(val, bool):
+        raise falcon.errors.HTTPInvalidParam('The value must be an integer.', name)
+
+    if isinstance(val, int):
+        parsed = val
+    elif isinstance(val, str):
+        try:
+            parsed = int(val.strip())
+        except ValueError:
+            raise falcon.errors.HTTPInvalidParam('The value must be an integer.', name)
+    else:
+        raise falcon.errors.HTTPInvalidParam('The value must be an integer.', name)
+
+    if min_value is not None and parsed < min_value:
+        raise falcon.errors.HTTPInvalidParam(
+            'The value must be at least {}.'.format(min_value), name
+        )
+
+    if max_value is not None and parsed > max_value:
+        raise falcon.errors.HTTPInvalidParam(
+            'The value must be at most {}.'.format(max_value), name
+        )
+
+    return parsed
+
+
+def param_as_int(req, name, min_value=None, max_value=None, default=None):
+    val = req.get_param_as_int(name, min_value=min_value, max_value=max_value)
+    if val is None:
+        val = as_int(req.context.body, name, min_value=min_value, max_value=max_value)
+    return default if val is None else val
+
 def flatten_tokens(parser, elements=None):
     tokens = []
     elements = parser.elements if elements is None else elements
@@ -221,11 +259,8 @@ class ResourceCollection:
         self.conf = conf
 
     def args(self, req):
-        page = req.get_param('page') or req.context.body.get('page') or '1'
-        limit = req.get_param('limit') or req.context.body.get('limit') or '20'
-
-        page = int(page.strip())
-        limit = int(limit.strip())
+        page = param_as_int(req, 'page', min_value=1, default=1)
+        limit = param_as_int(req, 'limit', min_value=1, max_value=200, default=20)
         return page, limit
 
     def dump(self, items):
