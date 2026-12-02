@@ -30,7 +30,7 @@ class SigmetPresenter:
         )
 
     def initialize(self):
-        self.bindSignal()
+        self.connectSignals()
         self.view.showForm(self.draft.form)
 
     def nextSequence(self, designator):
@@ -71,7 +71,7 @@ class SigmetPresenter:
         if last:
             return 'database', last.parser().content()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.draft.changed.connect(self.updateNextButton)
         self.draft.notified.connect(lambda message: self.view.showNotification(message))
         self.view.formSelected.connect(self.selectForm)
@@ -80,14 +80,14 @@ class SigmetPresenter:
         self.view.closed.connect(self.clear)
         self.view.submitted.connect(self.commit)
         self.context.event.currentSigmetChanged.connect(self.updateSigmetGraphic)
-        self.context.event.notificationChanged.connect(self.onNotificationChanged)
-        self.bindGraphic()
+        self.context.event.notificationChanged.connect(self.handleNotificationChanged)
+        self.connectGraphic()
 
-    def onNotificationChanged(self, category):
+    def handleNotificationChanged(self, category):
         if category in ('SIGMET', 'AIRMET') and self.draft.form == 'custom':
             self.updateCustomText()
 
-    def bindGraphic(self):
+    def connectGraphic(self):
         """The sketch panel holds no context; every layer write and geometry
         parse comes through these signals and lands here."""
         self.view.graphic.refreshClicked.connect(self.refreshLayers)
@@ -234,12 +234,12 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
         super().__init__(parent, sender, conf, context)
         self.setupUi(self)
         self.presenter = SigmetPresenter(self, context, conf, repository)
-        self.initUI(self.presenter.draft.pipelines)
-        self.bindSignal()
+        self.setupForms(self.presenter.draft.pipelines)
+        self.connectSignals()
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Significant Meteorological Information'))
 
-    def initUI(self, pipelines):
+    def setupForms(self, pipelines):
         self.graphic = SketchPanel(
             self,
             projection=self.context.layer.projection(),
@@ -275,7 +275,7 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
         self.showForm('general')
         self.addBottomBox(self.mainLayout)
 
-    def bindSignal(self):
+    def connectSignals(self):
         for radio in (
             self.significantWeather,
             self.tropicalCyclone,

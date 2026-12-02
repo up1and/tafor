@@ -545,10 +545,10 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
         applyCalendarStyle(self.calendar.calendarWidget())
         self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint)
 
-        self.bindSignal()
-        self.initChart()
+        self.connectSignals()
+        self.setupCharts()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.dayAgoButton.clicked.connect(lambda: self.updateDateRange(-24))
         self.dayLaterButton.clicked.connect(lambda: self.updateDateRange(24))
         self.hoursAgoButton.clicked.connect(lambda: self.updateDateRange(-3))
@@ -577,7 +577,7 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
             image = QPixmap(view.grab())
             image.save(filepath, 'png')
 
-    def setCalendar(self):
+    def updateCalendar(self):
         now = self.clock()
         maxDate = QDate(now.year, now.month, now.day)
         start = self.dateRange[0]
@@ -600,7 +600,7 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
 
         self.dateRange = computeDateRange(now, self.dateRange, date)
 
-        self.setCalendar()
+        self.updateCalendar()
         self.clearChart()
 
         # last resort guard: metarSamples already tolerates a single bad
@@ -716,7 +716,7 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
 
         self.attachAxis(chart, axisX, Qt.AlignTop)
 
-    def initChart(self):
+    def setupCharts(self):
         for spec in self.specs:
             chart = self.createChart(spec)
             view = ChartView(chart)

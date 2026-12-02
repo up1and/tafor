@@ -765,7 +765,7 @@ class TestSketchPanelHelpers:
         # connects the notification to the layer render, so a fetch or a
         # selection change never repaints the SIGMET overlay.
         presenter = SigmetPresenter(PanelOnlyView(window), context, conf=None)
-        presenter.bindGraphic()
+        presenter.connectGraphic()
         calls = []
         window.updateLayerMenu = lambda *args: calls.append('menu')
         window.canvas.drawLayer = lambda layers: calls.append('canvas')
@@ -877,7 +877,7 @@ class TestSketchPanelHelpers:
 
 
 class PanelOnlyView:
-    """A view holding just a sketch panel; SigmetPresenter.bindSignal is the
+    """A view holding just a sketch panel; SigmetPresenter.connectSignals is the
     only thing called, so the rest of the editor is not needed."""
 
     def __init__(self, panel):
@@ -905,7 +905,7 @@ class TestSketchPanelLayerWrites:
         return SigmetPresenter(PanelOnlyView(panel), context, conf=None)
 
     def test_a_refresh_click_triggers_the_fetch(self, presenter, panel, context):
-        presenter.bindGraphic()
+        presenter.connectGraphic()
         fetches = []
         context.event.layerRefreshRequested.connect(lambda: fetches.append(1))
 
@@ -918,7 +918,7 @@ class TestSketchPanelLayerWrites:
             {'name': 'Satellite', 'overlay': 'standalone', 'proj': 'webmerc', 'image': b'x', 'extent': [100, 10, 130, 30]},
             {'name': 'Radar', 'overlay': 'mixed', 'proj': 'webmerc', 'image': b'y', 'extent': [100, 10, 130, 30]},
         ])
-        presenter.bindGraphic()
+        presenter.connectGraphic()
 
         panel.layerSelectionChanged.emit(['Satellite', 'Radar'])
 
@@ -930,7 +930,7 @@ class TestSketchPanelLayerWrites:
             {'name': 'SatB', 'overlay': 'standalone', 'proj': 'eqc', 'image': b'y', 'extent': [100, 10, 130, 30]},
             {'name': 'CloudsA', 'overlay': 'mixed', 'proj': 'webmerc', 'image': b'z', 'extent': [100, 10, 130, 30]},
         ])
-        presenter.bindGraphic()
+        presenter.connectGraphic()
         panel.layerSelectionChanged.emit(['SatA', 'CloudsA'])
         assert context.layer.selected == ['SatA', 'CloudsA']
 
@@ -998,7 +998,7 @@ class TestLayerSelectMenu:
     @pytest.fixture
     def presenter(self, panel, context):
         presenter = SigmetPresenter(PanelOnlyView(panel), context, conf=None)
-        presenter.bindGraphic()
+        presenter.connectGraphic()
         context.layer.setLayer(LAYERS)
         return presenter
 

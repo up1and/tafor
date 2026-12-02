@@ -26,7 +26,7 @@ class ExportDialog(QDialog):
         self.workers = workers
 
         self.setupUi()
-        self.bindSignal()
+        self.connectSignals()
 
     def setupUi(self):
         self.verticalLayout = QVBoxLayout(self)
@@ -67,7 +67,7 @@ class ExportDialog(QDialog):
         self.setWindowModality(Qt.WindowModal)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.startDate.dateChanged.connect(self.updateExportStatus)
         self.endDate.dateChanged.connect(self.updateExportStatus)
         self.saveButton.clicked.connect(self.exportToCsv)
@@ -259,7 +259,7 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
         self.records = RecordTableModel(self.displayText, self.rowColor, self)
         self.table.setModel(self.records)
         self.setupStyle()
-        self.setupValidator()
+        self.setupValidators()
         self.page = 1
         self.pagination = None
         self.category = ''
@@ -284,9 +284,9 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
         self.table.setFont(font)
 
         layout.addWidget(self)
-        self.bindSignal()
+        self.connectSignals()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.search.textEdited.connect(self.autoSearch)
         self.table.doubleClicked.connect(self.copySelected)
         self.prevButton.clicked.connect(self.prev)
@@ -345,7 +345,7 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
         self.infoButton.hide()
         self.chartButton.hide()
 
-    def setupValidator(self):
+    def setupValidators(self):
         pattern = r'[a-zA-Z0-9\s\/\-\+]+'
         word = QRegExpValidator(QRegExp(pattern))
         self.search.setValidator(word)
@@ -386,9 +386,9 @@ class BaseDataTable(QWidget, Ui_main_table.Ui_DataTable):
 
     def setPage(self, page):
         self.page = page
-        self.updateGui()
+        self.refresh()
 
-    def updateGui(self):
+    def refresh(self):
         self.updateTable()
         self.updatePages()
         self.updateInfoButton()

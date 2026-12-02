@@ -503,7 +503,7 @@ class TestTrendSender:
 class TestSenderPanes:
     """The canvas and the telegram are two pages of one stack.
 
-    They were two independent group boxes, and render() showed one before
+    They were two independent group boxes, and refresh() showed one before
     hiding the other. With SetFixedSize on the dialog layout that left both
     on the column for a frame, so switching panes grew the window and then
     shrank it back.

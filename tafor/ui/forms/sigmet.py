@@ -62,8 +62,8 @@ class BaseSigmet(QWidget):
         self.parts = [member(self) for member in self.members]
         setupFont(self)
         self.setupMainElementWidth()
-        self.setupValidator()
-        self.bindSignal()
+        self.setupValidators()
+        self.connectSignals()
 
     def effect(self, changed, source):
         pass
@@ -127,7 +127,7 @@ class BaseSigmet(QWidget):
         self.editText(field, line, line.text())
         self.pipeline.validate(scope or field)
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.pipeline.updated.connect(lambda *_: self.populate(self.state))
         self.pipeline.updated.connect(self.effect)
 
@@ -149,7 +149,7 @@ class BaseSigmet(QWidget):
                 raise TypeError('Unsupported input widget: {}'.format(type(widget).__name__))
 
         for part in self.parts:
-            part.bindSignal()
+            part.connectSignals()
 
     def periodTime(self):
         self.time = utcnow()
@@ -171,7 +171,7 @@ class BaseSigmet(QWidget):
         for part in self.parts:
             part.setLocationMode(mode)
 
-    def setupValidator(self):
+    def setupValidators(self):
         date = QRegExpValidator(QRegExp(self.patterns.date))
         self.beginningTime.setValidator(date)
         self.endingTime.setValidator(date)
@@ -180,7 +180,7 @@ class BaseSigmet(QWidget):
         self.sequence.setValidator(sequence)
 
         for part in self.parts:
-            part.setupValidator()
+            part.setupValidators()
 
     def hasAcceptableInput(self):
         return self.state.isAcceptable()
@@ -236,7 +236,7 @@ class SigmetPart:
         for name in self.optional:
             setattr(self, name, getattr(widget, name, None))
 
-    def bindSignal(self):
+    def connectSignals(self):
         pass
 
     def bindings(self):
@@ -245,7 +245,7 @@ class SigmetPart:
     def populate(self, state=None):
         pass
 
-    def setupValidator(self):
+    def setupValidators(self):
         pass
 
     def clear(self):
@@ -259,7 +259,7 @@ class FlightLevelPart(SigmetPart):
 
     widgets = ('format', 'base', 'top', 'baseLabel', 'topLabel')
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.base.editingFinished.connect(lambda: self.widget.finishText('flightLevelBase', self.base))
         self.top.editingFinished.connect(lambda: self.widget.finishText('flightLevelTop', self.top))
 
@@ -289,7 +289,7 @@ class FlightLevelPart(SigmetPart):
         coloredText(self.base)
         coloredText(self.top)
 
-    def setupValidator(self):
+    def setupValidators(self):
         self.base.setValidator(QIntValidator(1, 999, self.base))
         self.top.setValidator(QIntValidator(100, 999, self.top))
         self.base.setMaxLength(3)
@@ -297,7 +297,7 @@ class FlightLevelPart(SigmetPart):
 
 class AirmetFlightLevelPart(FlightLevelPart):
 
-    def setupValidator(self):
+    def setupValidators(self):
         self.base.setValidator(QIntValidator(1, 100, self.base))
         self.top.setValidator(QIntValidator(1, 150, self.top))
         self.base.setMaxLength(3)
@@ -324,7 +324,7 @@ class MovementPart(SigmetPart):
         self.speedLabel.setEnabled(moving)
         coloredText(self.speed)
 
-    def setupValidator(self):
+    def setupValidators(self):
         self.speed.setValidator(QIntValidator(1, 99, self.speed))
         self.speed.setMaxLength(2)
 
@@ -353,7 +353,7 @@ class ObservationPart(SigmetPart):
             self.observedTimeLabel.setText(label)
         coloredText(self.observedTime)
 
-    def setupValidator(self):
+    def setupValidators(self):
         self.observedTime.setValidator(QRegExpValidator(QRegExp(self.widget.patterns.time)))
 
 
@@ -378,7 +378,7 @@ class ForecastPart(SigmetPart):
         setLineText(self.forecastTime, state.forecastTime)
         coloredText(self.forecastTime)
 
-    def setupValidator(self):
+    def setupValidators(self):
         self.forecastTime.setValidator(QRegExpValidator(QRegExp(self.widget.patterns.time)))
 
 
@@ -403,13 +403,13 @@ class AdvisoryImport(SigmetPart):
         self.switchGroup()
         self.upperTextEdit()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.switchButton.clicked.connect(self.switchGroup)
         self.text.textChanged.connect(self.parseText)
-        self.initial.activated[int].connect(self.onInitialChanged)
+        self.initial.activated[int].connect(self.handleInitialChanged)
         self.final.activated[int].connect(self.updateLocation)
 
-    def onInitialChanged(self):
+    def handleInitialChanged(self):
         self.updateFinalOption()
         self.updateLocation()
 
@@ -767,8 +767,8 @@ class SigmetTyphoon(BaseSigmet, Ui_sigmet_typhoon.Ui_Editor):
         ):
             coloredText(line)
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
         latitude = QRegExpValidator(QRegExp(self.patterns.latitude, Qt.CaseInsensitive))
         self.currentLatitude.setValidator(latitude)
         self.forecastLatitude.setValidator(latitude)
@@ -892,8 +892,8 @@ class SigmetAsh(BaseSigmet, Ui_sigmet_ash.Ui_Editor):
         coloredText(self.currentLatitude)
         coloredText(self.currentLongitude)
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
         latitude = QRegExpValidator(QRegExp(self.patterns.latitude, Qt.CaseInsensitive))
         self.currentLatitude.setValidator(latitude)
 
@@ -931,8 +931,8 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
         self.initialize()
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
-    def bindSignal(self):
-        super().bindSignal()
+    def connectSignals(self):
+        super().connectSignals()
         self.cancelSequence.activated[int].connect(self.selectCancelIndex)
 
     def selectCancelIndex(self, index):
@@ -979,8 +979,8 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
         coloredText(self.cancelBeginningTime)
         coloredText(self.cancelEndingTime)
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
         sequence = QRegExpValidator(QRegExp(self.patterns.sequence, Qt.CaseInsensitive))
         self.cancelSequence.setValidator(sequence)
 
@@ -1028,8 +1028,8 @@ class SigmetCustom(BaseSigmet, Ui_sigmet_custom.Ui_Editor):
         self.upperTextEdit()
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)
 
-    def bindSignal(self):
-        super().bindSignal()
+    def connectSignals(self):
+        super().connectSignals()
         self.text.textChanged.connect(lambda: self.pipeline.edit({'text': self.text.toPlainText()}))
 
     def populate(self, state=None):

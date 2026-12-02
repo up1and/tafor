@@ -281,8 +281,8 @@ class TafDraft:
         """The message this draft is: its own heading and body, no widgets.
 
         This is the draft answering the third criterion -- delete every control
-        and the report is still here. What the draft cannot know stays with the
-        caller: the model wrapper and where the message goes.
+        and the report is still here. Where the composed message goes stays
+        with the caller.
         """
         primary = self.primary
         heading = composeHeading(self.spec, self.bulletinNumber,

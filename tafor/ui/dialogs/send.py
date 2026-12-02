@@ -249,7 +249,7 @@ class SenderPresenter:
             session.pane = 'canvas'
 
         self.session = session
-        self.view.render()
+        self.view.refresh()
 
     def load(self, message):
         """Entry for custom messages arriving over RPC"""
@@ -257,7 +257,7 @@ class SenderPresenter:
         session.composed = self.compose(message)
         session.telegraph = session.line.generate(message)
         self.session = session
-        self.view.render()
+        self.view.refresh()
 
     def createLine(self):
         return Line(self.conf, pinned=self.view.pinnedProtocol)
@@ -348,14 +348,14 @@ class SenderPresenter:
 
         session.clicked = self.action(session)
         session.phase = 'sending'
-        self.view.render()
+        self.view.refresh()
 
         # License before submit: a refused message never enters the queue,
         # so it is never archived either
         if not self.context.license.hasPermission(session.message.category):
             session.phase = 'failed'
             self.view.showError(QCoreApplication.translate('Sender', 'Limited functionality, please check the license information'))
-            self.view.render()
+            self.view.refresh()
             return
 
         parser = session.composed.parser if session.composed else None
@@ -402,7 +402,7 @@ class SenderPresenter:
                 session.telegraph = job.telegraph
                 session.phase = 'failed'
                 self.view.showError(error)
-                self.view.render()
+                self.view.refresh()
             return
 
         self.advanceSequence(job)
@@ -412,7 +412,7 @@ class SenderPresenter:
             session.telegraph = job.telegraph
             session.phase = 'sent'
             session.pane = 'telegraph'
-            self.view.render()
+            self.view.refresh()
 
         # Consumers (table refresh, SIGMET reminders) do not depend on the
         # session surviving
@@ -453,12 +453,12 @@ class SenderPresenter:
             return
 
         self.session.pane = 'telegraph' if self.session.pane == 'canvas' else 'canvas'
-        self.view.render()
+        self.view.refresh()
 
     def reload(self):
         if self.session is not None and self.view.isVisible():
             self.session.composed = self.compose(self.session.message)
-            self.view.render()
+            self.view.refresh()
 
     def cancel(self):
         """What Cancel means right now: 'backed' returns to the editor,
@@ -475,7 +475,7 @@ class SenderPresenter:
 
     def clear(self):
         self.session = None
-        self.view.render()
+        self.view.refresh()
 
 
 class BaseSender(QDialog, Ui_send.Ui_Sender):
@@ -516,7 +516,7 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         self.buttonBox.rejected.connect(self.cancel)
         self.printButton.clicked.connect(self.print)
 
-        # The pane stack starts empty; render() decides which pane to show
+        # The pane stack starts empty; refresh() decides which pane to show
         self.paneContent.hide()
         self.printButton.hide()
         self.resendButton.hide()
@@ -530,7 +530,7 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         self.text.setFont(font)
         self.raw.setFont(font)
 
-    def render(self):
+    def refresh(self):
         """Pull the current Situation from the presenter and apply it.
         Idempotent: the same session always renders the same display."""
         state = self.presenter.situation()

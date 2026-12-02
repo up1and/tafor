@@ -22,9 +22,9 @@ class TafPresenter:
         self.repository = repository
 
     def initialize(self):
-        self.bindSignal()
+        self.connectSignals()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.view.groupToggled.connect(self.toggleGroup)
         self.view.opened.connect(lambda: self.updateHeader(self.draft.primary.modifier))
         self.view.closed.connect(self.clear)
@@ -115,12 +115,12 @@ class TafEditor(BaseEditor):
 
     def __init__(self, parent=None, sender=None, conf=None, context=None, repository=None):
         super().__init__(parent, sender, conf, context)
-        self.initUI()
+        self.setupUi()
         self.presenter = TafPresenter(self, self.draft, conf, repository)
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Terminal Aerodrome Forecast'))
 
-    def initUI(self):
+    def setupUi(self):
         window = QWidget(self)
         layout = QVBoxLayout(window)
         layout.setSizeConstraint(QLayout.SetFixedSize)

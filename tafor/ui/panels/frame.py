@@ -75,13 +75,13 @@ class Clock(QWidget):
         layout.addWidget(self.label)
 
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.updateGui)
+        self.timer.timeout.connect(self.tick)
         self.timer.start(1 * 1000)
 
-        self.updateGui()
+        self.tick()
 
         container.addWidget(self)
 
-    def updateGui(self):
+    def tick(self):
         utc = utcnow()
         self.label.setText(utc.strftime('%Y-%m-%d %H:%M:%S'))

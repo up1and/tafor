@@ -664,7 +664,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.setupSounds()
         self.setupTray()
         self.setupLogs()
-        self.bindSignal()
+        self.connectSignals()
 
     def setupFrame(self):
         self.setWindowIcon(QIcon(iconPath('logo.png')))
@@ -788,7 +788,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
             return 'dark'
         return 'normal'
 
-    def bindSignal(self):
+    def connectSignals(self):
         """Signals the window can handle itself: no state, no services.
 
         Everything else is connected by the presenter that owns it. The bus
@@ -890,7 +890,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
 
     def renderTables(self):
         for table in (self.tafTable, self.metarTable, self.sigmetTable, self.airmetTable):
-            table.updateGui()
+            table.refresh()
 
     def renderRecent(self, entries):
         self.recentBoard.sync(entries)

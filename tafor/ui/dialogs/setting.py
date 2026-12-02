@@ -100,11 +100,11 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             if index != -1:
                 self.settingTab.removeTab(index)
 
-        self.bindSignal()
-        self.setupValidator()
+        self.connectSignals()
+        self.setupValidators()
         self.load()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.addWeatherButton.clicked.connect(lambda: self.addWeather('weather'))
         self.addWeatherWithIntensityButton.clicked.connect(lambda: self.addWeather('weatherWithIntensity'))
 
@@ -130,7 +130,7 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
                 lambda value, channel=name: self.volumePreviewRequested.emit(channel, value)
             )
 
-    def setupValidator(self):
+    def setupValidators(self):
         self.baudrate.setValidator(QIntValidator(self.baudrate))
         self.channelSequenceNumber.setValidator(QIntValidator(self.channelSequenceNumber))
         self.maxSendAddress.setValidator(QIntValidator(self.maxSendAddress))

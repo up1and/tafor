@@ -19,9 +19,9 @@ class TrendPresenter:
         )
 
     def initialize(self):
-        self.bindSignal()
+        self.connectSignals()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.view.closed.connect(self.clear)
         self.view.submitted.connect(self.commit)
         self.draft.changed.connect(self.updateNextButton)
@@ -64,11 +64,11 @@ class TrendEditor(BaseEditor):
     def __init__(self, parent=None, sender=None, conf=None, context=None):
         super().__init__(parent, sender, conf, context)
         self.presenter = TrendPresenter(self, context, conf)
-        self.initUI(self.presenter.draft.pipeline)
+        self.setupUi(self.presenter.draft.pipeline)
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Trend Forecast'))
 
-    def initUI(self, pipeline):
+    def setupUi(self, pipeline):
         window = QWidget(self)
         layout = QVBoxLayout(window)
         layout.setSizeConstraint(QLayout.SetFixedSize)

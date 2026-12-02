@@ -47,7 +47,7 @@ def test_optional_widget_bound_when_present():
 def test_lifecycle_defaults_are_noops():
     part = GreedyPart(FakeWidget(comeFrom='c', observedTime='o'))
 
-    part.bindSignal()
-    part.setupValidator()
+    part.connectSignals()
+    part.setupValidators()
     part.clear()
     part.setLocationMode('polygon')

@@ -21,14 +21,11 @@ class BaseEditor(QDialog):
         self.context = context
         self.isStaged = False
 
-        self.defaultAction()
+        self.connectSender()
         self.setStyleSheet('QLineEdit {width: 50px;} QComboBox {width: 50px;}')
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
-    def initUI(self):
-        raise NotImplementedError
-
-    def defaultAction(self):
+    def connectSender(self):
         self.finished.connect(self.showSender)
         self.sender.backed.connect(self.showEditor)
         self.sender.closed.connect(self.close)

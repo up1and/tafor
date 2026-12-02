@@ -741,12 +741,12 @@ class SketchPanel(QWidget):
         self.layerInfoOverlay = LayerInfoOverlay(self)
         self.locationBanner = LocationBanner(self)
 
-        self.setLayerMenu()
+        self.setupLayerMenu()
         self.configureMode()
         self.load()
-        self.bindSignal()
+        self.connectSignals()
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.zoomOutButton.clicked.connect(self.canvas.zoomOut)
         self.zoomInButton.clicked.connect(self.canvas.zoomIn)
         self.modeButton.clicked.connect(self.nextMode)
@@ -904,7 +904,7 @@ class SketchPanel(QWidget):
         self.canvas.drawLayer(active)
         self.updateLayerInfoLabel(active)
 
-    def setLayerMenu(self):
+    def setupLayerMenu(self):
         self.layerMenu = QMenu(self)
         self.trimShapesAction = QAction(self)
         self.trimShapesAction.setText(QCoreApplication.translate('Editor', 'Trim Shapes'))

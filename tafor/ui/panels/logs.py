@@ -48,7 +48,7 @@ class LogPanel(QDialog):
         self.seq = 0            # how far into the ring this panel has read
 
         self.setupUi()
-        self.bindSignal()
+        self.connectSignals()
 
         self.timer = QTimer(self)
         self.timer.setInterval(500)
@@ -107,7 +107,7 @@ class LogPanel(QDialog):
         layout.addLayout(top)
         layout.addWidget(self.text)
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.levelBox.currentTextChanged.connect(self.refilter)
         self.filterEdit.textChanged.connect(self.refilter)
 

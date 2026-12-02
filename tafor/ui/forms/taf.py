@@ -67,7 +67,7 @@ class BaseSegment(QWidget):
         self.editText(field, line, line.text())
         self.pipeline.validate(field)
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.pipeline.updated.connect(lambda *_: self.populate(self.state))
 
         for widget, field in self.bindings():
@@ -149,7 +149,7 @@ class BaseSegment(QWidget):
     def setupPeriodPlaceholder(self):
         raise NotImplementedError
 
-    def setupValidator(self):
+    def setupValidators(self):
         wind = QRegExpValidator(QRegExp(self.patterns.wind, Qt.CaseInsensitive))
         self.wind.setValidator(wind)
 
@@ -218,8 +218,8 @@ class TemperatureGroup(QWidget):
         self.patterns = Pattern()
 
         self.setupUi()
-        self.setupValidator()
-        self.bindSignal()
+        self.setupValidators()
+        self.connectSignals()
         self.populate(self.state)
 
     @property
@@ -261,7 +261,7 @@ class TemperatureGroup(QWidget):
         self.editText(field, line, line.text())
         self.pipeline.validate(field)
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.pipeline.updated.connect(lambda *_: self.populate(self.state))
 
         if self.canSwitch:
@@ -271,7 +271,7 @@ class TemperatureGroup(QWidget):
             line.textEdited.connect(lambda text, f=field, w=line: self.editText(f, w, text))
             line.editingFinished.connect(lambda f=field, w=line: self.finishText(f, w))
 
-    def setupValidator(self):
+    def setupValidators(self):
         temperature = QRegExpValidator(QRegExp(self.patterns.temperature, Qt.CaseInsensitive))
         self.temp.setValidator(temperature)
 
@@ -333,7 +333,7 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         super().__init__(name, pipeline=pipeline, conf=conf, context=context)
         self.setupUi(self)
 
-        self.setupValidator()
+        self.setupValidators()
         self.period.setEnabled(False)
 
         self.groupCheckboxs = [
@@ -361,9 +361,9 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         self.resetButton.setIcon(QIcon(iconPath('reset.png')))
 
         setupFont(self)
-        self.bindSignal()
-        self.initMessageSpec()
-        self.setOrder()
+        self.connectSignals()
+        self.setupMessageSpec()
+        self.setupTabOrder()
         self.populate(self.state)
 
     @property
@@ -397,7 +397,7 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         coloredText(self.date)
         coloredText(self.sequence)
 
-    def setOrder(self):
+    def setupTabOrder(self):
         orders = [self.nsc]
         for t in self.temperatures:
             orders += t.widgets()
@@ -405,8 +405,8 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         for p, n in zip(orders, orders[1:]):
             self.setTabOrder(p, n)
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
 
         date = QRegExpValidator(QRegExp(self.patterns.date))
         self.date.setValidator(date)
@@ -417,8 +417,8 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
             (self.sequence, 'sequence'),
         ]
 
-    def bindSignal(self):
-        super().bindSignal()
+    def connectSignals(self):
+        super().connectSignals()
 
         self.normal.clicked.connect(lambda: self.modifierChanged.emit(self.modifier))
         self.cor.clicked.connect(lambda: self.modifierChanged.emit(self.modifier))
@@ -438,7 +438,7 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         for t in self.temperatures:
             t.validate()
 
-    def initMessageSpec(self):
+    def setupMessageSpec(self):
         if self.context.taf.spec.designator == 'FT':
             self.tempo3Checkbox.show()
         else:
@@ -509,8 +509,8 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
         self.name.setText(name)
         setupFont(self)
         self.name.setFont(fixedFont())
-        self.setupValidator()
-        self.bindSignal()
+        self.setupValidators()
+        self.connectSignals()
         self.populate(self.state)
 
     def bindings(self):
@@ -524,12 +524,12 @@ class TafGroupSegment(BaseSegment, Ui_taf_group.Ui_Editor):
         setLineText(self.period, state.period)
         coloredText(self.period)
 
-    def bindSignal(self):
-        super().bindSignal()
+    def connectSignals(self):
+        super().connectSignals()
         self.period.editingFinished.connect(lambda: self.finishText('period', self.period))
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
         period = QRegExpValidator(QRegExp(self.patterns.period))
         self.period.setValidator(period)
 
@@ -551,8 +551,8 @@ class TafFmSegment(TafGroupSegment):
     def __init__(self, name='FM', pipeline=None, conf=None, context=None, primary=None):
         super().__init__(name, pipeline=pipeline, conf=conf, context=context, primary=primary)
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
         period = QRegExpValidator(QRegExp(self.patterns.fmPeriod))
         self.period.setValidator(period)
 
@@ -580,8 +580,8 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
         font = fixedFont()
         self.becmg.setFont(font)
         self.tempo.setFont(font)
-        self.setupValidator()
-        self.bindSignal()
+        self.setupValidators()
+        self.connectSignals()
         self.populate(self.state)
 
     def bindings(self):
@@ -597,12 +597,12 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
             (self.tl, lambda checked: {'tlChecked': checked}),
         ]
 
-    def bindSignal(self):
-        super().bindSignal()
+    def connectSignals(self):
+        super().connectSignals()
         self.period.editingFinished.connect(lambda: self.finishText('period', self.period))
 
-    def setupValidator(self):
-        super().setupValidator()
+    def setupValidators(self):
+        super().setupValidators()
         self.setPeriodValidator(False)
 
     def setPeriodValidator(self, isRange):

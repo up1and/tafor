@@ -1878,7 +1878,7 @@ class TestMainWindow:
 
         window.renderTables()
 
-        assert [table.calls for table in tables] == [[('updateGui', (), {})]] * 4
+        assert [table.calls for table in tables] == [[('refresh', (), {})]] * 4
 
     def test_render_recent_syncs_the_board(self, window, monkeypatch):
         board = FakeWidget()

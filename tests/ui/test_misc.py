@@ -97,12 +97,12 @@ class TestTafBoard:
 
 class TestClock:
 
-    def test_update_gui_formats_utc(self, qtbot, container):
+    def test_tick_formats_utc(self, qtbot, container):
         widget, layout = container
         clock = Clock(widget, layout)
         qtbot.addWidget(clock)
         try:
-            clock.updateGui()
+            clock.tick()
             assert re.match(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$', clock.label.text())
         finally:
             clock.timer.stop()

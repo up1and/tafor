@@ -125,7 +125,7 @@ class TestTafTable:
         seed_taf(database, TAF_TEXT)
         seed_taf(database, AMD_TEXT, confirmed=datetime.datetime.utcnow())
 
-        taf_table.updateGui()
+        taf_table.refresh()
 
         assert taf_table.records.rowCount() == 2
         assert taf_table.pagesLabel.text() == '1/1'
@@ -137,7 +137,7 @@ class TestTafTable:
 
     def test_checkmark_column(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
-        taf_table.updateGui()
+        taf_table.refresh()
 
         assert taf_table.records.index(0, 3).data(Qt.DecorationRole) is not None
 
@@ -158,7 +158,7 @@ class TestTafTable:
     def test_search_filters_rows(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
         seed_taf(database, AMD_TEXT)
-        taf_table.updateGui()
+        taf_table.refresh()
         assert taf_table.records.rowCount() == 2
 
         taf_table.search.setText('32012')
@@ -171,7 +171,7 @@ class TestTafTable:
         for index in range(13):
             seed_taf(database, '{} {}'.format(TAF_TEXT, index))
 
-        taf_table.updateGui()
+        taf_table.refresh()
         assert taf_table.pagesLabel.text() == '1/2'
 
         taf_table.next()
@@ -187,12 +187,12 @@ class TestTafTable:
         for index in range(12):
             seed_taf(database, '{} {}'.format(TAF_TEXT, index))
 
-        taf_table.updateGui()
+        taf_table.refresh()
         assert taf_table.pagesLabel.text() == '1/1'
 
         # a record stored after the last repaint must invalidate the old count
         seed_taf(database, '{} 13'.format(TAF_TEXT))
-        taf_table.updateGui()
+        taf_table.refresh()
 
         assert taf_table.pagesLabel.text() == '1/2'
         taf_table.next()
@@ -246,7 +246,7 @@ class TestTafTable:
 
     def test_update_info_button_follows_selection(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
-        taf_table.updateGui()
+        taf_table.refresh()
 
         # the button only appears when exactly one cell is selected
         index = taf_table.records.index(0, 1)
@@ -261,7 +261,7 @@ class TestTafTable:
 
     def test_full_row_selection_keeps_info_button_hidden(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
-        taf_table.updateGui()
+        taf_table.refresh()
 
         taf_table.table.selectRow(0)
 
@@ -270,7 +270,7 @@ class TestTafTable:
     def test_amended_row_is_decorated(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
         seed_taf(database, AMD_TEXT)
-        taf_table.updateGui()
+        taf_table.refresh()
 
         amended = taf_table.records.index(0, 0).data(Qt.ForegroundRole)
         normal = taf_table.records.index(1, 0).data(Qt.ForegroundRole)
@@ -280,7 +280,7 @@ class TestTafTable:
 
     def test_double_click_copies_to_clipboard(self, taf_table, database):
         seed_taf(database, TAF_TEXT)
-        taf_table.updateGui()
+        taf_table.refresh()
 
         from PyQt5.QtWidgets import QApplication
         taf_table.copySelected(taf_table.records.index(0, 1))
@@ -301,7 +301,7 @@ class TestMetarTable:
             session.add(Metar(type='SA', text=METAR_TEXT, created=now))
             session.add(Metar(type='SP', text='SPECI ZJHK 211000Z 14004MPS 0800 TSRA=', created=now))
 
-        metar_table.updateGui()
+        metar_table.refresh()
 
         special = metar_table.records.index(0, 0).data(Qt.ForegroundRole)
         routine = metar_table.records.index(1, 0).data(Qt.ForegroundRole)
@@ -314,7 +314,7 @@ class TestMetarTable:
         with database.session() as session:
             session.add(Metar(type='SA', text=METAR_TEXT, created=datetime.datetime.utcnow()))
 
-        metar_table.updateGui()
+        metar_table.refresh()
         index = metar_table.records.index(0, 1)
         metar_table.table.selectionModel().select(index, QItemSelectionModel.ClearAndSelect)
 

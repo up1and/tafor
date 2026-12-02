@@ -81,7 +81,7 @@ class RecentCard(QWidget, Ui_main_recent.Ui_Recent):
         self.tip.hide()
 
         self.configure()
-        self.bindSignal()
+        self.connectSignals()
         self.updateText()
         self.updateButton()
 
@@ -93,7 +93,7 @@ class RecentCard(QWidget, Ui_main_recent.Ui_Recent):
         self.model = model
         self.expired = False
         self.updateText()
-        self.updateGui()
+        self.refresh()
 
     def timeStamp(self):
         raise NotImplementedError
@@ -113,10 +113,10 @@ class RecentCard(QWidget, Ui_main_recent.Ui_Recent):
     def updateMap(self):
         pass
 
-    def updateGui(self):
+    def refresh(self):
         pass
 
-    def bindSignal(self):
+    def connectSignals(self):
         self.markButton.clicked.connect(lambda: self.reviewRequested.emit(self.model))
         self.replyButton.clicked.connect(lambda: self.replyRequested.emit())
         self.reminderButton.clicked.connect(self.toggleReminder)
@@ -160,7 +160,7 @@ class ReviewCard(RecentCard):
         self.text.setText(self.model.text)
         self.group.setTitle(self.model.type)
 
-    def updateGui(self):
+    def refresh(self):
         self.updateMarkButton()
         self.updateReminderButton()
 
