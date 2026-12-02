@@ -35,12 +35,14 @@ def resetSequence(conf):
     protocol = conf.communicationProtocol
     conf.set('channelSequenceNumber', '1')
     conf.set('fileSequenceNumber', '1')
+    conf.set('sequenceDate', '')
 
     yield
 
     conf.set('communicationProtocol', protocol)
     conf.set('channelSequenceNumber', '1')
     conf.set('fileSequenceNumber', '1')
+    conf.set('sequenceDate', '')
 
 
 @pytest.fixture

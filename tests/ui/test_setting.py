@@ -88,7 +88,7 @@ class TestSetting:
     def test_every_editable_item_has_a_binding(self, setting, conf):
         unbound = {
             'sigmetEnabled', 'license', 'unit', 'codec',
-            'remindSnoozeMinutes', 'fileSequenceNumber',
+            'remindSnoozeMinutes', 'fileSequenceNumber', 'sequenceDate',
         }
 
         assert set(dict(conf)) - set(setting.bindings()) == unbound

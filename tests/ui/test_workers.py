@@ -381,27 +381,33 @@ class TestTransmissionQueue:
 
     def test_the_queue_rolls_over_before_it_allocates(self, qtbot, conf, frozen_time, time_machine):
         time_machine.move_to(frozen_time)
-        queue, calls = self.makeQueue(conf)
         conf.set('channelSequenceNumber', '1')
         conf.set('fileSequenceNumber', '1')
+        conf.set('sequenceDate', '')
+        queue, calls = self.makeQueue(conf)
 
         def advance(job, error):
             conf.set(counterKey(job.protocol), str(job.telegraph.number))
 
-        first = self.makeJob(conf=conf, settle=advance)
-        queue.submit(first)
-        queue.finish('')
-        assert conf.get('channelSequenceNumber') == '2'
+        try:
+            first = self.makeJob(conf=conf, settle=advance)
+            queue.submit(first)
+            queue.finish('')
+            assert conf.get('channelSequenceNumber') == '2'
 
-        # A new UTC day resets the counters before the next dispatch reads them
-        time_machine.move_to(frozen_time + datetime.timedelta(days=1))
-        second = self.makeJob(conf=conf, settle=advance)
-        queue.submit(second)
+            # A new UTC day resets the counters before the next dispatch reads them
+            time_machine.move_to(frozen_time + datetime.timedelta(days=1))
+            second = self.makeJob(conf=conf, settle=advance)
+            queue.submit(second)
 
-        assert second.telegraph.number == 2
-        assert 'ZCZC YMC0001' in calls[1]['text']
-        queue.finish('')
-        assert conf.get('channelSequenceNumber') == '2'
+            assert second.telegraph.number == 2
+            assert 'ZCZC YMC0001' in calls[1]['text']
+            queue.finish('')
+            assert conf.get('channelSequenceNumber') == '2'
+        finally:
+            conf.set('channelSequenceNumber', '1')
+            conf.set('fileSequenceNumber', '1')
+            conf.set('sequenceDate', '')
 
     def test_generation_failure_settles_and_continues(self, qtbot, conf):
         queue, calls = self.makeQueue(conf)

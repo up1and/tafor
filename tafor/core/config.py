@@ -211,6 +211,10 @@ class Config:
         'Communication/FileSequenceNumber',
         default='1'
     )
+    sequenceDate = ConfigItem(
+        'Communication/SequenceDate',
+        default=''
+    )
     maxSendAddress = ConfigItem(
         'Communication/MaxSendAddress',
         default='10',

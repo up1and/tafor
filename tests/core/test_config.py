@@ -223,9 +223,12 @@ def test_sequence_numbers_have_immediate_scope_and_do_not_trigger_reload():
     items = dict(conf)
     assert items['channelSequenceNumber'].scope == 'immediate'
     assert items['fileSequenceNumber'].scope == 'immediate'
+    assert items['sequenceDate'].scope == 'immediate'
+    assert items['sequenceDate'].groups == frozenset()
 
     conf.channelSequenceNumber = '2'
     conf.fileSequenceNumber = '3'
+    conf.sequenceDate = '2026-06-10'
     conf.alarmVolume = 50
     conf.emit()
 

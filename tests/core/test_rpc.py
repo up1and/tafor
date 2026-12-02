@@ -23,6 +23,7 @@ class FakeConf:
     channelSequenceNumber = '1'
     channelSequenceLength = '4'
     fileSequenceNumber = '1'
+    sequenceDate = ''
     maxSendAddress = '21'
     originatorAddress = 'YUSOYMYX'
     tafAddress = 'YUSOYMYX'

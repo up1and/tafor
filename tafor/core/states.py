@@ -497,29 +497,40 @@ class NotificationManager:
 class SequenceService:
     """Runtime policy for the transmission counters.
 
-    The counters live in config because they outlive the process, but when
-    they roll over or reset is not a window's decision. The first dispatch
-    of a new UTC day resets them; an operator reset is an explicit command.
-    Assigning and advancing a number stays on the dispatch/settlement path,
-    which knows the wire order.
+    The counters and their UTC date live in config because they outlive the
+    process, so a restart on a new UTC day still rolls them over before the
+    first dispatch. An operator reset is an explicit command. Assigning and
+    advancing a number stays on the dispatch/settlement path, which knows
+    the wire order.
     """
 
     def __init__(self, conf):
         self.conf = conf
-        self.checkpoint = utcnow()
+        if self.checkpoint() is None:
+            self.conf.sequenceDate = utcnow().date().isoformat()
+
+    def checkpoint(self):
+        raw = self.conf.sequenceDate
+        if not raw or not isinstance(raw, str):
+            return None
+        try:
+            return datetime.date.fromisoformat(raw)
+        except ValueError:
+            return None
 
     def rollover(self):
-        now = utcnow()
-        if now.date() <= self.checkpoint.date():
+        today = utcnow().date()
+        last = self.checkpoint()
+        if last is not None and today <= last:
             return False
 
-        self.checkpoint = now
         self.reset()
         return True
 
     def reset(self):
         self.conf.channelSequenceNumber = '1'
         self.conf.fileSequenceNumber = '1'
+        self.conf.sequenceDate = utcnow().date().isoformat()
 
 
 class FlashService:
