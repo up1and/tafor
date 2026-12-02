@@ -1,5 +1,9 @@
 """Callback-based signals used by core services to notify the ui layer."""
 
+import logging
+
+logger = logging.getLogger('tafor.events')
+
 
 class Signal:
     """A list of handlers with Qt-like connect/emit verbs.
@@ -21,7 +25,10 @@ class Signal:
 
     def emit(self, *args):
         for handler in list(self.handlers):
-            handler(*args)
+            try:
+                handler(*args)
+            except Exception:
+                logger.exception('Error in signal handler %r', handler)
 
 
 class Event:
