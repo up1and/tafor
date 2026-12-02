@@ -88,17 +88,6 @@ class NotificationState:
         self.previous = ''
 
 
-class StateProxyMixin:
-    """Readonly Property Mixin"""
-    fields = []
-
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        for field in cls.fields:
-            getter = lambda self, f=field: getattr(self.state, f)
-            setattr(cls, field, property(getter))
-
-
 class RemoteMessageService:
     def __init__(self, state, event):
         self.state = state
@@ -151,13 +140,15 @@ class CurrentSigmetService:
         return list(candidates)
 
 
-class LayerService(StateProxyMixin):
-    fields = ['selected']
-
+class LayerService:
     def __init__(self, state, event, conf):
         self.state = state
         self.event = event
         self.conf = conf
+
+    @property
+    def selected(self):
+        return self.state.selected
 
     def setLayer(self, layerData):
         # A fetch that brings the same pictures changes nothing on screen.
@@ -368,12 +359,14 @@ class TafMonitorService:
         return CurrentTaf(self.spec).period()
 
 
-class SigmetMonitorService(StateProxyMixin):
-    fields = ['entries']
-
+class SigmetMonitorService:
     def __init__(self, state, event):
         self.state = state
         self.event = event
+
+    @property
+    def entries(self):
+        return self.state.entries
 
     def add(self, uuid, text, time):
         # Without a validity window there is no moment to remind about;
