@@ -32,12 +32,9 @@ class RemindMessageBox(QMessageBox):
         self.addButton(QCoreApplication.translate('MainWindow', 'Dismiss'), QMessageBox.AcceptRole)
         self.addButton(QCoreApplication.translate('MainWindow', 'Snooze'), QMessageBox.RejectRole)
 
-    def showEvent(self, event):
-        self.parent().showNormal()
-
 
 class TafBoard(QWidget):
-    """A passive view: the board text is computed by BoardPresenter and
+    """A passive view: the board text is computed by AerodromeFeature and
     pushed in through setText()."""
 
     def __init__(self, parent, container):

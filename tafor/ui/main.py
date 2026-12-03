@@ -1,11 +1,11 @@
 """
-Main Window: a passive view.
-It builds its widgets and holds no behaviour beyond rendering and answering
-questions. Nothing here talks to the context, the database or the network --
-every method below is either a render the presenters ask for, or a question
-they ask.
+Main window, feed/alert foundations, and composable business features.
 
-Main Window's behaviour: one presenter per concern.
+``MessageFeed`` broadcasts remote polling facts (``stored``, ``ticked``,
+``notified``). ``AlertHost`` is a passive command-and-callback host for
+sound channels and non-modal reminder dialogs. ``AerodromeFeature`` and the
+optional ``SigmetFeature`` encapsulate each domain's widgets, monitors,
+reminders, and recent entries, composed by ``MainWindow``.
 """
 import os
 import sys
@@ -49,144 +49,98 @@ def restartArgs():
         return []
 
 
-class ReminderPresenter(QObject):
-    """Nags about TAF and SIGMET messages that are due.
+class Feature(QObject):
+    """Base contract for a business slice mounted into the main window."""
 
-    A clock asks the policy, rather than a state change pushing a trigger:
-    whether a report is due depends on the time, not on whether the feed
-    happened to deliver something.
-    """
+    notified = pyqtSignal(str, str, str)
+    sent = pyqtSignal()
 
-    def __init__(self, view, context, conf, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.view = view
-        self.context = context
-        self.conf = conf
-        self.dismissed = None
+        self.senders = ()
+        self.tables = ()
+        self.dialogs = ()
 
-        self.snooze = QTimer(self)
-        self.snooze.setSingleShot(True)
-        self.snooze.timeout.connect(self.remindTaf)
+    def mount(self, window):
+        pass
 
-    def initialize(self):
-        self.view.reminderToggled.connect(self.setReminder)
-        # A sent message can bring a SIGMET reminder forward or cancel it
-        self.view.messageSent.connect(self.remindSigmet)
+    def start(self):
+        pass
 
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.check)
-        self.timer.start(60 * 1000)
+    def stop(self):
+        pass
+
+    def sync(self):
+        return False
+
+    def handleStored(self, saved):
+        pass
+
+    def recentEntries(self):
+        return []
+
+    def refreshTables(self):
+        for table in self.tables:
+            table.refresh()
+
+    def refreshBoard(self):
+        pass
+
+    def review(self, model):
+        return False
 
     def check(self):
-        self.remindTaf()
-        self.remindSigmet()
+        pass
 
-    def remindTaf(self):
-        if self.snooze.isActive():
-            return
+    def closeSenders(self):
+        for sender in self.senders:
+            sender.close()
 
-        if not self.conf.remindTaf or self.view.reminderVisible('taf'):
-            return
-
-        if not self.context.taf.shouldRemind():
-            return
-
-        period = self.context.taf.period()
-        # Dismissing keeps shouldRemind true until a report arrives, so without
-        # this the periodic check would ask again on every tick.
-        if period == self.dismissed:
-            return
-
-        spec = self.context.taf.spec.designator
-        mark = spec + period[2:4] + period[7:]
-        text = QCoreApplication.translate('MainWindow', 'Time to issue {}').format(mark)
-
-        if self.view.showReminder('taf', text) == QMessageBox.RejectRole:
-            self.snooze.start(self.conf.remindSnoozeMinutes * 60 * 1000)
-        else:
-            self.dismissed = period
-
-    def remindSigmet(self):
-        if not self.conf.remindSigmet or self.view.reminderVisible('sigmet'):
-            return
-
-        for due in self.context.sigmet.outdate():
-            parser = due['text']
-            mark = '{} {}'.format(parser.category(), parser.sequence())
-            text = QCoreApplication.translate('MainWindow', 'Time to update {}').format(mark)
-
-            if self.view.showReminder('sigmet', text) == QMessageBox.AcceptRole:
-                self.removeReminder(due['uuid'])
-            else:
-                self.context.sigmet.update(
-                    due['uuid'],
-                    due['time'] + datetime.timedelta(minutes=self.conf.remindSnoozeMinutes),
-                )
-
-    def setReminder(self, message, enabled):
-        """Add or remove a reminder for a stored message. Also the slot for a
-        card's bell toggle."""
-        if enabled:
-            self.context.sigmet.add(message.uuid, message.parser(), message.expired())
-        else:
-            self.context.sigmet.remove(message.uuid)
-
-        self.view.setSigmetReminder(message.uuid, enabled)
-
-    def removeReminder(self, uuid):
-        """The user dismissed the alarm for a SIGMET that is already stored.
-
-        Separate from setReminder because there is no message to read here:
-        the due entry only carries the uuid. Passing the parser instead is what
-        the old code did, and it raised AttributeError on every dismissal.
-        """
-        self.context.sigmet.remove(uuid)
-        self.view.setSigmetReminder(uuid, False)
+    def close(self):
+        for dialog in self.dialogs:
+            dialog.close()
 
 
-class MessagePresenter(QObject):
-    """Incoming telegrams: store them, alert the user, and hand a message the
-    API pushed in to the sender that can show it.
+class MessageFeed(QObject):
+    """Shared remote polling and single-transaction persistence."""
 
-    Owns the message worker. The fetch runs off the GUI thread; Qt queues
-    each payload back to this presenter, which persists it before publishing.
-    """
+    stored = pyqtSignal(list)
+    ticked = pyqtSignal()
+    notified = pyqtSignal(str, str, str)
 
-    def __init__(self, view, context, conf, repositories, workers, parent=None):
+    def __init__(self, context, conf, repositories, workers, parent=None):
         super().__init__(parent)
-        self.view = view
         self.context = context
         self.conf = conf
         self.repositories = repositories
         self.workers = workers
 
-    def initialize(self):
-        self.worker, self.thread = self.workers.create(
+        self.messageWorker, self.messageThread = self.workers.create(
             MessageWorker, self.conf, workerId='message', reusable=True
         )
-        # The presenter is a GUI-thread object, so Qt queues the worker's
-        # signal here -- no bridge hop is needed for this feed.
-        self.worker.fetched.connect(self.store)
-        self.worker.failed.connect(self.connectionLost)
-        self.context.event.otherMessageReceived.connect(self.presentCustom)
+        self.messageWorker.fetched.connect(self.store)
+        self.messageWorker.failed.connect(self.handleConnectionLost)
 
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.poll)
-        self.timer.start(60 * 1000)
-        self.poll()
+        self.timer.timeout.connect(self.tick)
 
-    def poll(self):
-        if not self.thread.isRunning():
-            self.thread.start()
+    def start(self):
+        self.timer.start(60 * 1000)
+        self.fetch()
+
+    def stop(self):
+        self.timer.stop()
+
+    def fetch(self):
+        if not self.messageThread.isRunning():
+            self.messageThread.start()
+
+    def tick(self):
+        self.fetch()
+        self.ticked.emit()
 
     def store(self, messages):
-        """The whole receive flow, in one place: persist, publish, alert.
-
-        Publishing after the commit is what makes ordering safe -- the board
-        reads the database from its handler, and it can never run before the
-        writes. A failed save leaves the feed state untouched, so the next
-        poll retries the same payload instead of losing it.
-        """
+        """Persist a new remote batch, settle message state, and broadcast."""
         if messages == self.context.message.message():
             return
 
@@ -200,113 +154,238 @@ class MessagePresenter(QObject):
             return
 
         self.context.message.setState(messages)
+        self.stored.emit(saved)
 
-        alert = False
-        for message in saved:
-            if message.type in ('SA', 'SP'):
-                self.context.notification.metar.clear()
-            else:
-                alert = True
-
-        if alert:
-            self.view.updateSound('notification', True)
-            self.view.closeReminder('taf')
-
-    def presentCustom(self, message):
-        """A message submitted through the API. Unlike a telegram it is not
-        stored -- it goes straight to the custom sender for the operator."""
-        self.view.handleCustomMessage(message)
-
-    def connectionLost(self):
-        """The worker reported a dead connection through ``failed``.
-        Every other failure -- an unexpected status, a payload of the wrong
-        shape -- is logged by the worker and never arrives here, so nothing
-        can mislead the operator: a successful empty payload used to be
-        reported as a Connection Error, and a failed run used to wipe the
-        cached messages before this check ever ran."""
-        self.view.notify(
+    def handleConnectionLost(self):
+        self.notified.emit(
             QCoreApplication.translate('MainWindow', 'Connection Error'),
-            QCoreApplication.translate('MainWindow', 'Unable to connect remote message data source, please check the settings or network status.'),
+            QCoreApplication.translate(
+                'MainWindow',
+                'Unable to connect remote message data source, please check the settings or network status.',
+            ),
             'warning',
         )
 
 
-class NotificationPresenter(QObject):
-    """The live notification channel: a METAR or SIGMET that just arrived and
-    has not been stored yet.
+class AlertHost(QObject):
+    """Passive command-and-callback host for non-modal reminders and sound channels."""
 
-    METAR: clear the notification once the same observation has been stored,
-    otherwise validate the trend group. SIGMET: alert the user when a live
-    message arrives.
-
-    Deliberately does not touch the trend sound. SoundPresenter owns every
-    continuous channel, so there is exactly one writer per audio stream.
-    """
-
-    def __init__(self, view, context, repositories, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.view = view
+        self.sounds = {
+            'notification': Sound('notification.wav', loop=False),
+            'incoming': Sound('notification-incoming.wav', loop=False),
+        }
+        self.reminders = {}
+        self.handlers = {}
+
+    def registerSound(self, name, sound):
+        self.sounds[name] = sound
+
+    def playOnce(self, name):
+        sound = self.sounds.get(name)
+        if sound is not None:
+            sound.play()
+
+    def stopSound(self, name):
+        sound = self.sounds.get(name)
+        if sound is not None:
+            sound.stop()
+
+    def setSound(self, name, playing):
+        """Turn one channel on or off.
+
+        The alarms and the reminder dialogs loop until something stops them;
+        the notification and incoming alerts play once. Which is which is a
+        property of the channel, so this only has to say play or stop.
+        """
+        if playing:
+            self.playOnce(name)
+        else:
+            self.stopSound(name)
+
+    def preview(self, name, volume):
+        sound = self.sounds.get(name)
+        if sound is not None:
+            sound.preview(volume)
+
+    def remind(self, key, text, onAccept=None, onReject=None):
+        """Show a non-modal alarm dialog for ``key`` and route its outcome by callback."""
+        self.handlers[key] = (onAccept, onReject)
+        box = self.reminders.get(key)
+        if box is None:
+            box = RemindMessageBox()
+            box.setModal(False)
+            box.accepted.connect(lambda k=key: self.finishReminder(k, True))
+            box.rejected.connect(lambda k=key: self.finishReminder(k, False))
+            self.reminders[key] = box
+
+        self.playOnce(key)
+        box.setText(text)
+        box.show()
+        box.raise_()
+        box.activateWindow()
+
+    def cancel(self, key):
+        box = self.reminders.get(key)
+        if box is not None:
+            box.hide()
+        self.handlers.pop(key, None)
+        self.stopSound(key)
+
+    def finishReminder(self, key, accepted):
+        self.stopSound(key)
+        callbacks = self.handlers.pop(key, None)
+        if callbacks is None:
+            return
+        onAccept, onReject = callbacks
+        callback = onAccept if accepted else onReject
+        if callback is not None:
+            callback()
+
+    def close(self):
+        self.handlers.clear()
+        for box in self.reminders.values():
+            box.close()
+
+
+class AerodromeFeature(Feature):
+    """Owns TAF/METAR/Trend views, monitor sync, notifications, reminders, and audio."""
+
+    notificationChanged = pyqtSignal()
+
+    def __init__(self, context, conf, repositories, alerts, parent=None):
+        super().__init__(parent)
         self.context = context
+        self.conf = conf
         self.repositories = repositories
+        self.alerts = alerts
 
-    def initialize(self):
-        self.context.event.notificationChanged.connect(self.notificationChanged)
+        self.started = False
+        self.alarmArmed = False
+        self.dismissed = None
+        self.activePeriod = None
 
-    def notificationChanged(self, category):
-        # category() also answers SPECI and AIRMET; matching only METAR and
-        # SIGMET left those two notifications with no handler at all
-        if category in ('METAR', 'SPECI'):
-            self.reloadMetar()
-        elif category in ('SIGMET', 'AIRMET'):
-            self.notifySigmet()
+        self.snoozeTimer = QTimer(self)
+        self.snoozeTimer.setSingleShot(True)
+        self.snoozeTimer.timeout.connect(self.check)
 
-    def reloadMetar(self):
+        self.soundTimer = QTimer(self)
+        self.soundTimer.timeout.connect(self.tickSounds)
+
+        alerts.registerSound('alarm', Sound('alarm.wav', volume=lambda: conf.alarmVolume))
+        alerts.registerSound('taf', Sound('taf.wav', volume=lambda: conf.tafVolume))
+        alerts.registerSound('trend', Sound('trend.wav', volume=lambda: conf.trendVolume))
+
+        self.tafSender = None
+        self.trendSender = None
+        self.tafEditor = None
+        self.trendEditor = None
+        self.chartViewer = None
+        self.tafBoard = None
+        self.tafTable = None
+        self.metarTable = None
+
+    def mount(self, window):
+        repository = self.repositories.message
+        self.tafSender = TafSender(window, self.context, self.conf, repository=repository, transmission=window.transmission)
+        self.trendSender = TrendSender(window, self.context, self.conf, repository=repository, transmission=window.transmission)
+        self.tafEditor = TafEditor(window, self.tafSender, self.conf, self.context, repository=self.repositories.taf)
+        self.trendEditor = TrendEditor(window, self.trendSender, self.conf, self.context)
+        self.chartViewer = ChartViewer(window, repository=self.repositories.metar)
+
+        self.tafBoard = TafBoard(window, window.tipsLayout)
+        self.tafTable = TafTable(window, window.tafLayout, window.workers,
+                                 reviewer=self.tafSender, repository=self.repositories.taf)
+        self.metarTable = MetarTable(window, window.metarLayout, window.workers,
+                                     repository=self.repositories.metar)
+
+        self.senders = (self.tafSender, self.trendSender)
+        self.tables = (self.tafTable, self.metarTable)
+        self.dialogs = (
+            self.tafSender, self.trendSender,
+            self.tafEditor, self.trendEditor, self.chartViewer,
+        )
+
+        window.tafAction.triggered.connect(self.tafEditor.show)
+        window.trendAction.triggered.connect(self.trendEditor.show)
+        window.warnTafAction.toggled.connect(self.setAlarmArmed)
+        self.setAlarmArmed(window.warnTafAction.isChecked())
+
+        self.metarTable.chartClicked.connect(self.chartViewer.show)
+        for table in self.tables:
+            table.statusMessage.connect(window.status)
+        for sender in self.senders:
+            sender.succeeded.connect(self.sent)
+
+        window.recentBoard.expired.connect(lambda _: self.clearNotification())
+        window.recentBoard.replyRequested.connect(self.trendEditor.edit)
+
+    def start(self):
+        self.soundTimer.start(1000)
+        if self.started:
+            return
+        self.started = True
+        self.context.event.notificationChanged.connect(self.handleNotification)
+
+    def stop(self):
+        self.soundTimer.stop()
+        self.snoozeTimer.stop()
+        if self.started:
+            self.context.event.notificationChanged.disconnect(self.handleNotification)
+            self.started = False
+
+    def sync(self):
+        return self.context.taf.setState(
+            self.repositories.taf.status(self.context.taf.spec)
+        )
+
+    def handleStored(self, saved):
+        if any(m.type in ('SA', 'SP') for m in saved) and self.context.notification.metar.message():
+            self.context.notification.metar.clear()
+            self.context.event.trendReloadRequested.emit()
+
+    def clearNotification(self):
+        if not self.context.notification.metar.message():
+            return
+
+        self.context.notification.metar.clear()
+        self.notificationChanged.emit()
+
+    def handleNotification(self, category):
+        if category not in ('METAR', 'SPECI'):
+            return
+
         notification = self.context.notification.metar
         parser = notification.parser()
         metar = self.repositories.metar.latest()
 
         # An observation already in the database needs no notification
         if parser and metar and parser.isSameObservation(metar.text):
-            notification.clear()
+            self.clearNotification()
             return
 
         if parser and notification.validation():
             parser.validate()
             if parser.hasTrend() and not parser.isValid():
-                self.context.flash.warning(
+                self.notified.emit(
                     QCoreApplication.translate('MainWindow', 'Trend Validation Failed'),
                     QCoreApplication.translate('MainWindow', 'The trend has been cleared, please resend'),
+                    'warning',
                 )
 
         self.context.event.trendReloadRequested.emit()
+        self.notificationChanged.emit()
 
-    def notifySigmet(self):
-        if not self.context.notification.sigmet.message():
-            return
+    def currentTaf(self):
+        """What the board shows: empty once the period's report has arrived,
+        otherwise the designator and the period key it is waiting for."""
+        taf = CurrentTaf(self.context.taf.spec)
+        if self.context.taf.message:
+            return ''
+        return taf.spec.designator + taf.key()
 
-        self.view.updateSound('incoming', True)
-        self.view.notify(
-            QCoreApplication.translate('MainWindow', 'Message Received'),
-            QCoreApplication.translate('MainWindow', 'Received a {} message').format(
-                self.context.notification.sigmet.category()
-            ),
-        )
-
-
-class RecentEntryBuilder:
-    """Query -> view models. No view, no widgets, no Qt: unit-testable as is.
-
-    Querying, modelling, computing the map geometry and drawing the result all
-    used to happen in one 47-line method. Only the last of those needs a
-    widget, so only the last of them is left in the view.
-    """
-
-    def __init__(self, context, conf, repositories):
-        self.context = context
-        self.conf = conf
-        self.repositories = repositories
-
-    def build(self):
+    def recentEntries(self):
         parser = self.context.notification.metar.parser()
         entries = []
 
@@ -322,7 +401,12 @@ class RecentEntryBuilder:
                 },
             ))
 
-        for message in self.reviewables(parser):
+        recent = utcnow() - datetime.timedelta(hours=24)
+        spec = self.context.taf.spec.designator
+        messages = self.repositories.message.recent(spec, recent)
+        # The stored metar only shows while no live notification replaces it
+        stored = [] if parser else [messages['metar']]
+        for message in stored + [messages['trend'], messages['taf']]:
             if message:
                 entries.append(ReviewModel(
                     uuid=message.uuid,
@@ -330,32 +414,182 @@ class RecentEntryBuilder:
                     created=message.created,
                     message=message,
                     text=message.report,
-                    geo=self.sigmetGeometry(message),
                 ))
 
         return entries
 
-    def reviewables(self, parser):
-        messages = self.recentMessages()
-        # The stored metar only shows while no live notification replaces it
-        stored = [] if parser else [messages['metar']]
-        return stored + [messages['trend'], messages['taf']] + messages['sigmets']
+    def refreshBoard(self):
+        if self.tafBoard is not None:
+            self.tafBoard.setText(self.currentTaf())
 
-    def recentMessages(self):
-        recent = utcnow() - datetime.timedelta(hours=24)
+    def review(self, model):
+        if model.type in ('FC', 'FT') and self.tafSender is not None:
+            self.tafSender.receive(model.message)
+            self.tafSender.show()
+            return True
+        return False
+
+    def setAlarmArmed(self, armed):
+        self.alarmArmed = bool(armed)
+
+    def tickSounds(self):
+        trend = bool(
+            self.conf.remindTrend
+            and (self.context.notification.metar.message() or utcnow().minute in (57, 58, 59))
+        )
+        alarm = self.alarmArmed and self.context.taf.isExpired()
+        self.alerts.setSound('trend', trend)
+        self.alerts.setSound('alarm', alarm)
+
+    def check(self):
+        if not self.conf.remindTaf or not self.context.taf.shouldRemind():
+            if self.activePeriod is not None:
+                self.activePeriod = None
+                self.alerts.cancel('taf')
+            return
+
+        if self.snoozeTimer.isActive() or self.activePeriod is not None:
+            return
+
+        period = self.context.taf.period()
+        # Dismissing keeps shouldRemind true until a report arrives, so without
+        # this the periodic check would ask again on every tick.
+        if period == self.dismissed:
+            return
+
         spec = self.context.taf.spec.designator
+        mark = spec + period[2:4] + period[7:]
+        text = QCoreApplication.translate('MainWindow', 'Time to issue {}').format(mark)
 
-        sigmets = []
-        if self.conf.sigmetEnabled:
-            sigmets = self.context.current.filterSigmets(SigmetFilter(includeCancelled=True))
+        self.activePeriod = period
+        self.alerts.remind('taf', text, onAccept=self.dismiss, onReject=self.snooze)
 
-        return self.repositories.message.recent(
-            spec, recent,
-            includeSigmet=self.conf.sigmetEnabled,
-            currentSigmets=sigmets,
+    def dismiss(self):
+        if self.activePeriod is not None:
+            self.dismissed = self.activePeriod
+            self.activePeriod = None
+
+    def snooze(self):
+        if self.activePeriod is not None:
+            self.activePeriod = None
+            self.snoozeTimer.start(self.conf.remindSnoozeMinutes * 60 * 1000)
+
+
+class SigmetFeature(Feature):
+    """Optional SIGMET/AIRMET slice: views, map layers, notifications, and reminders."""
+
+    bellChanged = pyqtSignal(object, bool)
+
+    def __init__(self, context, conf, repositories, workers, alerts, parent=None):
+        super().__init__(parent)
+        self.context = context
+        self.conf = conf
+        self.repositories = repositories
+        self.workers = workers
+        self.alerts = alerts
+
+        self.started = False
+        self.activeReminder = None
+
+        alerts.registerSound('sigmet', Sound('sigmet.wav', volume=lambda: conf.sigmetVolume))
+
+        self.layerWorker, self.layerThread = self.workers.create(
+            LayerWorker, self.conf, workerId='layer', reusable=True
+        )
+        self.layerWorker.fetched.connect(self.handleLayers)
+        self.layerWorker.failed.connect(self.handleConnectionLost)
+
+        self.layerTimer = QTimer(self)
+        self.layerTimer.timeout.connect(self.fetchLayers)
+
+        self.sigmetSender = None
+        self.sigmetEditor = None
+        self.sigmetTable = None
+        self.airmetTable = None
+
+    def mount(self, window):
+        repository = self.repositories.message
+        self.sigmetSender = SigmetSender(window, self.context, self.conf, repository=repository, transmission=window.transmission)
+        self.sigmetEditor = SigmetEditor(window, self.sigmetSender, self.conf, self.context,
+                                         repository=self.repositories.sigmet)
+        self.sigmetTable = SigmetTable(window, window.sigmetLayout, window.workers,
+                                       reviewer=self.sigmetSender, repository=self.repositories.sigmet)
+        self.airmetTable = AirmetTable(window, window.airmetLayout, window.workers,
+                                       reviewer=self.sigmetSender, repository=self.repositories.sigmet)
+
+        self.senders = (self.sigmetSender,)
+        self.tables = (self.sigmetTable, self.airmetTable)
+        self.dialogs = (self.sigmetSender, self.sigmetEditor)
+
+        window.sigmetAction.triggered.connect(self.sigmetEditor.show)
+        for table in self.tables:
+            table.statusMessage.connect(window.status)
+        self.sigmetSender.succeeded.connect(self.sent)
+
+        window.recentBoard.reminderToggled.connect(self.setReminder)
+        self.bellChanged.connect(window.recentBoard.setReminderEnabled)
+
+    def start(self):
+        if self.started:
+            return
+        self.started = True
+
+        self.context.event.notificationChanged.connect(self.handleNotification)
+        self.context.event.layerRefreshRequested.connect(self.fetchLayers)
+
+        self.layerTimer.start(2 * 60 * 1000)
+        self.fetchLayers()
+
+    def stop(self):
+        self.layerTimer.stop()
+
+        if self.started:
+            self.context.event.notificationChanged.disconnect(self.handleNotification)
+            self.context.event.layerRefreshRequested.disconnect(self.fetchLayers)
+            self.started = False
+
+    def fetchLayers(self):
+        if self.conf.layerUrl and not self.layerThread.isRunning():
+            self.layerThread.start()
+
+    def handleLayers(self, data):
+        self.context.layer.setLayer(data)
+
+    def handleConnectionLost(self):
+        self.notified.emit(
+            QCoreApplication.translate('MainWindow', 'Connection Error'),
+            QCoreApplication.translate(
+                'MainWindow',
+                'Unable to connect FIR information data source, please check the settings or network status.',
+            ),
+            'warning',
         )
 
-    def sigmetGeometry(self, message):
+    def handleNotification(self, category):
+        if category not in ('SIGMET', 'AIRMET'):
+            return
+
+        if not self.context.notification.sigmet.message():
+            return
+
+        self.alerts.playOnce('incoming')
+        self.notified.emit(
+            QCoreApplication.translate('MainWindow', 'Message Received'),
+            QCoreApplication.translate('MainWindow', 'Received a {} message').format(
+                self.context.notification.sigmet.category()
+            ),
+            'information',
+        )
+
+    def sync(self):
+        try:
+            sigmets = self.repositories.sigmet.current()
+            return self.context.current.setState(sigmets)
+        except Exception as e:
+            logger.error('Sigmet cannot be updated, {}'.format(e))
+            return False
+
+    def geometry(self, message):
         """Pre-render the SIGMET area features for the recent-board card."""
         if message.category not in ('SIGMET', 'AIRMET') or message.isCnl():
             return None
@@ -368,286 +602,89 @@ class RecentEntryBuilder:
             logger.error('Failed to draw SIGMET area, {}, {}'.format(message.text, e))
             return None
 
+    def recentEntries(self):
+        entries = []
+        for message in self.context.current.filterSigmets(SigmetFilter(includeCancelled=True)):
+            entries.append(ReviewModel(
+                uuid=message.uuid,
+                type=message.type,
+                created=message.created,
+                message=message,
+                text=message.report,
+                geo=self.geometry(message),
+                reminded=message.uuid in self.context.sigmet.entries,
+            ))
+        return entries
 
-class BoardPresenter(QObject):
-    """Keeps everything that shows stored records in step with the database:
-    the four tables, the recent board, and the monitor state the reminder
-    policy reads (context.taf and context.current).
-
-    The monitor feed lives here rather than in a class of its own because the
-    two must happen in one order -- the recent board reads context.current, so
-    the state has to be refreshed before the cards are built -- and splitting
-    them would leave that order to be decided by connection order.
-    """
-
-    def __init__(self, view, context, conf, repositories, parent=None):
-        super().__init__(parent)
-        self.view = view
-        self.context = context
-        self.conf = conf
-        self.repositories = repositories
-        self.builder = RecentEntryBuilder(context, conf, repositories)
-
-    def initialize(self):
-        self.context.event.messagesStored.connect(lambda: self.refresh(force=True))
-        self.context.event.notificationChanged.connect(self.render)
-        self.view.notificationExpired.connect(self.expire)
-        self.view.messageSent.connect(lambda: self.refresh(force=True))
-
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh)
-        self.timer.start(60 * 1000)
-
-        # Seed the monitor state and draw once. The reminder is evaluated by
-        # its own clock now, so loading the state here cannot open a dialog.
-        self.refresh(force=True)
-
-    def refresh(self, force=False):
-        """Refresh the monitor feed, then redraw if it moved.
-
-        Data events pass ``force`` because a new METAR changes a table without
-        changing the TAF/SIGMET monitor facts.
-        """
-        changed = any((self.refreshTaf(), self.refreshSigmet()))
-        if changed or force:
-            self.render()
-
-    def refreshTaf(self):
-        return self.context.taf.setState(
-            self.repositories.taf.status(self.context.taf.spec)
-        )
-
-    def refreshSigmet(self):
-        try:
-            sigmets = self.repositories.sigmet.current()
-        except Exception as e:
-            logger.error('Sigmet cannot be updated, {}'.format(e))
-            return False
-
-        return self.context.current.setState(sigmets)
-
-    def render(self, *args):
-        entries = self.builder.build()
-        self.view.renderTafBoard(self.currentTaf())
-        self.view.renderTables()
-        self.view.renderRecent(entries)
-
-        # Reminder state lives in context.sigmet.entries; sync the bells
-        for entry in entries:
-            if entry.type in ('WS', 'WC', 'WV', 'WA'):
-                self.view.setSigmetReminder(
-                    entry.uuid, entry.uuid in self.context.sigmet.entries
-                )
-
-    def currentTaf(self):
-        """What the board shows: empty once the period's report has arrived,
-        otherwise the designator and the period key it is waiting for."""
-        taf = CurrentTaf(self.context.taf.spec)
-        if self.context.taf.message:
-            return ''
-        return taf.spec.designator + taf.key()
-
-    def expire(self):
-        """The notification card timed out; fall back to the stored METAR."""
-        self.context.notification.metar.clear()
-        self.render()
-
-
-class SoundPresenter(QObject):
-    """What the app sounds like.
-
-    Ticked once a second, and the only writer of the two continuous channels.
-    The old code had both singer() and loadMetar() calling trendSound
-    play/stop -- two writers racing over one sound.
-    """
-
-    def __init__(self, view, context, conf, parent=None):
-        super().__init__(parent)
-        self.view = view
-        self.context = context
-        self.conf = conf
-
-    def initialize(self):
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.tick)
-        self.timer.start(1000)
-
-    def tick(self):
-        self.view.updateSound('trend', self.isTrendActive())
-        self.view.updateSound('alarm', self.isAlarmActive())
-
-    def isTrendActive(self):
-        if not self.conf.remindTrend:
-            return False
-        if self.context.notification.metar.message():
+    def review(self, model):
+        if model.type in ('WS', 'WC', 'WV', 'WA') and self.sigmetSender is not None:
+            self.sigmetSender.receive(model.message)
+            self.sigmetSender.show()
             return True
-        return utcnow().minute in (57, 58, 59)
-
-    def isAlarmActive(self):
-        return self.view.alarmEnabled() and self.context.taf.isExpired()
-
-
-class LayerPresenter(QObject):
-    """FIR layers: fetch them in the background, then tell the editor.
-
-    A dead connection is reported through the worker's ``failed`` signal.
-    Every other failure is logged and stops, so the layers already on the
-    map are kept and nothing is drawn from a fetch that never happened.
-    """
-
-    def __init__(self, view, context, conf, workers, bridge, parent=None):
-        super().__init__(parent)
-        self.view = view
-        self.context = context
-        self.conf = conf
-        self.workers = workers
-        self.bridge = bridge
-
-    def initialize(self):
-        self.worker, self.thread = self.workers.create(
-            LayerWorker, self.conf, workerId='layer', reusable=True
-        )
-        self.worker.fetched.connect(self.bridge.updateLayer)
-        self.worker.failed.connect(self.connectionLost)
-        self.context.event.layerRefreshRequested.connect(self.poll)
-
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.poll)
-        self.timer.start(2 * 60 * 1000)
-        self.poll()
-
-    def poll(self):
-        """The refresh button and the two-minute timer share this one entry.
-
-        A run in flight means the data already on its way is newer than a
-        second request would fetch, so a pressed button during a fetch is
-        absorbed instead of queueing another one. The message worker has the
-        same guard below.
-        """
-        if self.conf.layerUrl and not self.thread.isRunning():
-            self.thread.start()
-
-    def connectionLost(self):
-        """The worker reported a dead connection through ``failed``; an
-        empty-but-legitimate layer list stays silent."""
-        self.view.notify(
-            QCoreApplication.translate('MainWindow', 'Connection Error'),
-            QCoreApplication.translate('MainWindow', 'Unable to connect FIR information data source, please check the settings or network status.'),
-            'warning',
-        )
-
-
-class LicensePresenter(QObject):
-    """Keeps the license menu in step with the stored license, and owns the
-    verify-and-store flow the editor dialog only reports through a signal.
-
-    The 'enter a key' entry needs conf to decide whether the dialog may open,
-    so that decision lives here too, next to the other conf writes.
-    """
-
-    def __init__(self, view, context, conf, parent=None):
-        super().__init__(parent)
-        self.view = view
-        self.context = context
-        self.conf = conf
-
-    def initialize(self):
-        self.view.removeLicenseAction.triggered.connect(self.remove)
-        self.view.enterLicenseAction.triggered.connect(self.enter)
-        self.view.licenseEditor.submitted.connect(self.submit)
-        self.updateMenu()
-
-    def updateMenu(self):
-        self.view.setLicenseMenuState(bool(self.context.license.license()))
-
-    def enter(self):
-        if not self.conf.airport:
-            self.view.licenseEditor.showAirportHint()
-        else:
-            self.view.licenseEditor.show()
-
-    def submit(self, text):
-        if self.context.license.license(text):
-            if self.conf.license != text:
-                self.conf.license = text
-            self.view.licenseEditor.clear()
-            self.updateMenu()
-        else:
-            self.view.licenseEditor.showInvalid()
-
-    def remove(self):
-        title = QCoreApplication.translate('MainWindow', 'Remove license key? ')
-        text = QCoreApplication.translate('MainWindow', 'Remove license key? This will revert tafor to an unregistered state.')
-        if self.view.confirm(title, text):
-            if self.conf.license:
-                self.conf.license = ''
-            self.updateMenu()
-
-
-class UpgradePresenter(QObject):
-    """Check for a newer release and offer to download it."""
-
-    def __init__(self, view, workers, parent=None):
-        super().__init__(parent)
-        self.view = view
-        self.workers = workers
-
-    def initialize(self):
-        self.view.checkUpgradeAction.triggered.connect(self.check)
-
-        self.worker, self.thread = self.workers.create(
-            CheckUpgradeWorker, workerId='upgrade', reusable=True
-        )
-        self.worker.fetched.connect(self.report)
+        return False
 
     def check(self):
-        if not self.thread.isRunning():
-            self.thread.start()
+        if self.activeReminder is not None:
+            if not self.conf.remindSigmet or self.activeReminder['uuid'] not in self.context.sigmet.entries:
+                self.activeReminder = None
+                self.alerts.cancel('sigmet')
+            else:
+                return
 
-    def report(self, data):
-        title = QCoreApplication.translate('MainWindow', 'Check for Updates')
-        release = data.get('tag_name')
-
-        if not release:
-            self.view.notify(title, QCoreApplication.translate('MainWindow', 'Unable to get the latest version information.'))
+        if not self.conf.remindSigmet:
             return
 
-        try:
-            outdated = checkVersion(release, __version__)
-        except ValueError:
-            # A tag that is not "x.y[.z]" (a beta suffix, say) cannot be
-            # compared. Offering the download is the safe answer: it is what
-            # a newer release would do, and a ValueError escaping this slot
-            # would abort the process.
-            logger.warning('Cannot compare the release tag %r', release)
-            outdated = True
-
-        if not outdated:
-            self.view.notify(title, QCoreApplication.translate('MainWindow', 'The current version is already the latest version.'))
+        outdates = self.context.sigmet.outdate()
+        if not outdates:
             return
 
-        text = QCoreApplication.translate('MainWindow', 'New version found {}, do you want to download now?').format(release)
-        if self.view.confirm(title, text):
-            QDesktopServices.openUrl(QUrl('https://github.com/up1and/tafor/releases'))
+        due = outdates[0]
+        parser = due['text']
+        mark = '{} {}'.format(parser.category(), parser.sequence())
+        text = QCoreApplication.translate('MainWindow', 'Time to update {}').format(mark)
+
+        self.activeReminder = due
+        self.alerts.remind('sigmet', text, onAccept=self.dismiss, onReject=self.snooze)
+
+    def dismiss(self):
+        if self.activeReminder is not None:
+            uuid = self.activeReminder['uuid']
+            self.activeReminder = None
+            self.context.sigmet.remove(uuid)
+            self.bellChanged.emit(uuid, False)
+            self.check()
+
+    def snooze(self):
+        if self.activeReminder is not None:
+            due = self.activeReminder
+            self.activeReminder = None
+            self.context.sigmet.update(
+                due['uuid'],
+                due['time'] + datetime.timedelta(minutes=self.conf.remindSnoozeMinutes),
+            )
+            self.check()
+
+    def setReminder(self, message, enabled):
+        if enabled:
+            self.context.sigmet.add(message.uuid, message.parser(), message.expired())
+        else:
+            self.context.sigmet.remove(message.uuid)
+            if self.activeReminder is not None and self.activeReminder['uuid'] == message.uuid:
+                self.activeReminder = None
+                self.alerts.cancel('sigmet')
+
+        self.bellChanged.emit(message.uuid, enabled)
 
 
 class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
-    """The window itself. It is handed conf, context and the repositories so
-    that the widgets it builds can be given them, and for nothing else."""
-
-    # Signals for the presenters, under the window's own names: three child
-    # signals passed through, and the three senders merged into messageSent.
-    notificationExpired = pyqtSignal()
-    reminderToggled = pyqtSignal(object, bool)
-    messageSent = pyqtSignal()
+    """Application main window: builds the shell and composes foundations and features."""
 
     def __init__(self, conf, context, repositories, workers, transmission=None, parent=None):
         super().__init__(parent)
         self.conf = conf
         self.context = context
         # Required: the window hands this to the widgets that start a worker of
-        # their own (the setting dialog, the export dialog). No default, so the
-        # pool that owns the threads can only be created by the assembly root.
+        # their own (the setting dialog, the export dialog, the upgrade check).
         self.workers = workers
         self.transmission = transmission
         self.setupUi(self)
@@ -655,16 +692,41 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.sysInfo = QSysInfo.prettyProductName()
         self.repositories = repositories
 
+        self.alerts = AlertHost(parent=self)
+        self.aerodrome = AerodromeFeature(context, conf, repositories, self.alerts, parent=self)
+        self.sigmet = (
+            SigmetFeature(context, conf, repositories, workers, self.alerts, parent=self)
+            if conf.sigmetEnabled else None
+        )
+        self.features = [f for f in (self.aerodrome, self.sigmet) if f is not None]
+        self.feed = MessageFeed(context, conf, repositories, workers, parent=self)
+
         self.setupFrame()
-        self.setupReminders()
-        self.setupSenders()
-        self.setupEditors()
+        self.setupDialogs()
         self.setupRecent()
-        self.setupTables()
-        self.setupSounds()
         self.setupTray()
         self.setupLogs()
+        self.setupUpgrade()
+        self.setupFeatures()
         self.connectSignals()
+        self.updateLicenseMenu()
+
+    def start(self):
+        """Seed state and paint the initial frame before showing and polling."""
+        self.sync()
+        self.refreshTables()
+        self.refreshBoard()
+        self.updateLicenseMenu()
+        self.show()
+
+        self.feed.start()
+        for feature in self.features:
+            feature.start()
+
+    def stop(self):
+        self.feed.stop()
+        for feature in self.features:
+            feature.stop()
 
     def setupFrame(self):
         self.setWindowIcon(QIcon(iconPath('logo.png')))
@@ -678,7 +740,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.scrollContents.setAutoFillBackground(True)
         self.scrollContents.setBackgroundRole(QPalette.Base)
 
-        if not self.conf.sigmetEnabled:
+        if self.sigmet is None:
             self.sigmetAction.setVisible(False)
             # Remove by widget identity: a literal index silently deletes the
             # wrong tab when the page order changes in Designer
@@ -687,68 +749,22 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
                 if index != -1:
                     self.mainTab.removeTab(index)
 
-    def setupReminders(self):
-        """One alarm dialog per kind. The kind is also the sound to play."""
-        self.reminders = {
-            'taf': RemindMessageBox(self),
-            'sigmet': RemindMessageBox(self),
-        }
-
-    def setupSenders(self):
-        repository = self.repositories.message
+    def setupDialogs(self):
         self.settingDialog = SettingDialog(self, self.conf, self.context.sequence, self.workers)
-        self.tafSender = TafSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
-        self.trendSender = TrendSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
-        self.sigmetSender = SigmetSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
-        self.customSender = CustomSender(self, self.context, self.conf, repository=repository, transmission=self.transmission)
-
-    def setupEditors(self):
-        self.tafEditor = TafEditor(self, self.tafSender, self.conf, self.context,
-                                   repository=self.repositories.taf)
-        self.trendEditor = TrendEditor(self, self.trendSender, self.conf, self.context)
-        self.sigmetEditor = SigmetEditor(self, self.sigmetSender, self.conf, self.context,
-                                         repository=self.repositories.sigmet)
-        self.licenseEditor = LicenseEditor(self)
-        self.chartViewer = ChartViewer(self, repository=self.repositories.metar)
+        self.customSender = CustomSender(
+            self, self.context, self.conf,
+            repository=self.repositories.message, transmission=self.transmission,
+        )
+        self.licenseEditor = LicenseEditor(self, conf=self.conf, context=self.context)
 
     def setupRecent(self):
         self.clock = Clock(self, self.tipsLayout)
         self.tipsLayout.addSpacerItem(
             QSpacerItem(10, 10, QSizePolicy.Expanding, QSizePolicy.Minimum))
-        self.tafBoard = TafBoard(self, self.tipsLayout)
 
         self.recentBoard = RecentBoard(self, conf=self.conf)
         self.scrollLayout.insertWidget(1, self.recentBoard)
         self.scrollLayout.setAlignment(Qt.AlignTop)
-
-    def setupTables(self):
-        self.tafTable = TafTable(self, self.tafLayout, self.workers,
-                                 reviewer=self.tafSender, repository=self.repositories.taf)
-        self.metarTable = MetarTable(self, self.metarLayout, self.workers,
-                                     repository=self.repositories.metar)
-        self.sigmetTable = SigmetTable(self, self.sigmetLayout, self.workers,
-                                       reviewer=self.sigmetSender, repository=self.repositories.sigmet)
-        self.airmetTable = AirmetTable(self, self.airmetLayout, self.workers,
-                                       reviewer=self.sigmetSender, repository=self.repositories.sigmet)
-
-        for table in (self.tafTable, self.metarTable, self.sigmetTable, self.airmetTable):
-            table.statusMessage.connect(self.status)
-
-    def setupSounds(self):
-        conf = self.conf
-        self.sounds = {
-            'notification': Sound('notification.wav', loop=False),
-            'incoming': Sound('notification-incoming.wav', loop=False),
-            'alarm': Sound('alarm.wav', volume=lambda: conf.alarmVolume),
-            'taf': Sound('taf.wav', volume=lambda: conf.tafVolume),
-            'trend': Sound('trend.wav', volume=lambda: conf.trendVolume),
-            'sigmet': Sound('sigmet.wav', volume=lambda: conf.sigmetVolume),
-        }
-
-        # A slider previews its own sound at the volume it is being dragged to,
-        # which is why the preview takes the control's value and not the one
-        # the channel falls back on
-        self.settingDialog.volumePreviewRequested.connect(self.previewSound)
 
     def setupTray(self):
         self.tray = QSystemTrayIcon(self)
@@ -775,6 +791,19 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.logPanel = LogPanel(self)
         self.viewLogsAction.triggered.connect(self.showLogs)
 
+    def setupUpgrade(self):
+        self.upgradeWorker, self.upgradeThread = self.workers.create(
+            CheckUpgradeWorker, workerId='upgrade', reusable=True
+        )
+        self.upgradeWorker.fetched.connect(self.handleUpgrade)
+
+    def setupFeatures(self):
+        for feature in self.features:
+            feature.notified.connect(self.notify)
+            feature.sent.connect(self.handleMessageSent)
+            feature.mount(self)
+        self.aerodrome.notificationChanged.connect(self.refreshBoard)
+
     def showLogs(self):
         """Raise the window; it starts reading the ring on its own show."""
         self.logPanel.show()
@@ -789,22 +818,17 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         return 'normal'
 
     def connectSignals(self):
-        """Signals the window can handle itself: no state, no services.
+        self.enterLicenseAction.triggered.connect(self.licenseEditor.enter)
+        self.removeLicenseAction.triggered.connect(self.licenseEditor.remove)
+        self.licenseEditor.changed.connect(self.updateLicenseMenu)
 
-        Everything else is connected by the presenter that owns it. The bus
-        subscription at the end is the exception: core asks to say something
-        by emitting systemMessage and knows nothing about a window, and
-        notify is the whole of the window's answer.
-        """
-        self.tafAction.triggered.connect(self.tafEditor.show)
-        self.trendAction.triggered.connect(self.trendEditor.show)
-        self.sigmetAction.triggered.connect(self.sigmetEditor.show)
-
+        self.checkUpgradeAction.triggered.connect(self.checkUpgrade)
         self.settingAction.triggered.connect(self.openSetting)
         self.settingAction.setIcon(QIcon(iconPath('setting.png')))
         self.openDocsAction.triggered.connect(self.openDocs)
         self.reportIssueAction.triggered.connect(self.openIssueTracker)
         self.aboutAction.triggered.connect(self.showAbout)
+        self.quitAction.triggered.connect(QCoreApplication.quit)
 
         self.tray.activated.connect(self.showNormal)
         self.tray.messageClicked.connect(self.showNormal)
@@ -812,24 +836,21 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
             self.trayMenu.aboutToShow.connect(lambda: self.setTrayIcon('light'))
             self.trayMenu.aboutToHide.connect(lambda: self.setTrayIcon('dark'))
 
-        self.metarTable.chartClicked.connect(self.chartViewer.show)
-
-        # A sent message changes what the tables and the board should show
-        for sender in (self.tafSender, self.trendSender, self.sigmetSender):
-            sender.succeeded.connect(self.messageSent)
-
-        # Re-emit the child signals the presenters subscribe to
-        self.recentBoard.expired.connect(self.notificationExpired)
-        self.recentBoard.reminderToggled.connect(self.reminderToggled)
         self.recentBoard.reviewRequested.connect(self.review)
-        self.recentBoard.replyRequested.connect(self.trendEditor.edit)
 
         self.conf.restartRequired.connect(self.restart)
         self.conf.reloadRequired.connect(self.closeSenders)
         self.settingDialog.statusMessage.connect(self.status)
+        # A slider previews its own sound at the volume it is being dragged to,
+        # which is why the preview takes the control's value and not the one
+        # the channel falls back on.
+        self.settingDialog.volumePreviewRequested.connect(self.alerts.preview)
 
-        # FlashService: how core asks to say something
-        self.context.event.systemMessage.connect(self.notify)
+        self.context.event.otherMessageReceived.connect(self.handleOtherMessage)
+
+        self.feed.stored.connect(self.handleStored)
+        self.feed.ticked.connect(self.handleTick)
+        self.feed.notified.connect(self.notify)
 
     def setTrayIcon(self, style='normal'):
         files = {
@@ -842,66 +863,54 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
             icon.setIsMask(True)
         self.tray.setIcon(icon)
 
-    def reminderVisible(self, kind):
-        return self.reminders[kind].isVisible()
+    def sync(self):
+        changed = False
+        for feature in self.features:
+            if feature.sync():
+                changed = True
+        return changed
 
-    def showReminder(self, kind, text):
-        """Ask the user about a message that is due, and hand back the button
-        they pressed: the caller compares it with QMessageBox.AcceptRole."""
-        box = self.reminders[kind]
-        sound = self.sounds[kind]
+    def checkReminders(self):
+        for feature in self.features:
+            feature.check()
 
-        sound.play()
-        box.setText(text)
-        answer = box.exec()
-        if not box.isVisible():
-            sound.stop()
+    def handleStored(self, saved):
+        self.sync()
+        for feature in self.features:
+            feature.handleStored(saved)
+        self.refreshTables()
+        self.refreshBoard()
+        if any(m.type not in ('SA', 'SP') for m in saved):
+            self.alerts.playOnce('notification')
+        self.checkReminders()
 
-        return answer
+    def handleTick(self):
+        if self.sync():
+            self.refreshBoard()
+        self.checkReminders()
 
-    def closeReminder(self, kind):
-        self.reminders[kind].close()
+    def handleMessageSent(self):
+        self.sync()
+        self.refreshTables()
+        self.refreshBoard()
+        self.checkReminders()
 
-    def setSigmetReminder(self, uuid, enabled):
-        self.recentBoard.setReminderEnabled(uuid, enabled)
+    def refreshTables(self):
+        for feature in self.features:
+            feature.refreshTables()
 
-    def updateSound(self, name, playing):
-        """Turn one channel on or off.
-
-        The alarms and the two reminder dialogs loop until something stops
-        them; the notification and incoming alerts play once. Which is which
-        is now a property of the channel, so this only has to say play or
-        stop. Each sound still has exactly one writer.
-        """
-        sound = self.sounds[name]
-        if playing:
-            sound.play()
-        else:
-            sound.stop()
-
-    def previewSound(self, name, volume):
-        self.sounds[name].preview(volume)
-
-    def alarmEnabled(self):
-        return self.warnTafAction.isChecked()
-
-    def renderTafBoard(self, text):
-        self.tafBoard.setText(text)
-
-    def renderTables(self):
-        for table in (self.tafTable, self.metarTable, self.sigmetTable, self.airmetTable):
-            table.refresh()
-
-    def renderRecent(self, entries):
+    def refreshBoard(self):
+        entries = []
+        for feature in self.features:
+            feature.refreshBoard()
+            entries.extend(feature.recentEntries())
         self.recentBoard.sync(entries)
 
     def notify(self, title, text, level='information'):
         """Show a tray notification at the given level.
 
-        The level arrives over the context's event bus, so it is not a closed
-        set here: an unrecognised one falls back to information rather than
-        raising from inside a signal handler, where the traceback would be all
-        the operator got for what is only a wrong icon.
+        An unrecognised level falls back to information rather than raising
+        from inside a signal handler.
         """
         icons = {
             'noicon': QSystemTrayIcon.NoIcon,
@@ -918,12 +927,8 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
     def status(self, text, timeout=5000):
         self.statusBar.showMessage(text, timeout)
 
-    def confirm(self, title, text):
-        return QMessageBox.question(self, title, text) == QMessageBox.Yes
-
-    def handleCustomMessage(self, message):
-        self.ensureVisible()
-        self.updateSound('incoming', True)
+    def handleOtherMessage(self, message):
+        self.alerts.playOnce('incoming')
         self.customSender.receive(message)
         self.customSender.show()
         self.notify(
@@ -931,16 +936,42 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
             QCoreApplication.translate('MainWindow', 'Received a custom message.'),
         )
 
-    def setLicenseMenuState(self, registered):
+    def updateLicenseMenu(self):
+        registered = self.licenseEditor.isRegistered()
         self.enterLicenseAction.setVisible(not registered)
         self.removeLicenseAction.setVisible(registered)
 
-    def ensureVisible(self):
-        if not self.isVisible():
-            self.showNormal()
+    def checkUpgrade(self):
+        if not self.upgradeThread.isRunning():
+            self.upgradeThread.start()
+
+    def handleUpgrade(self, data):
+        title = QCoreApplication.translate('MainWindow', 'Check for Updates')
+        release = data.get('tag_name')
+
+        if not release:
+            self.notify(title, QCoreApplication.translate('MainWindow', 'Unable to get the latest version information.'))
+            return
+
+        try:
+            outdated = checkVersion(release, __version__)
+        except ValueError:
+            # A tag that is not "x.y[.z]" (a beta suffix, say) cannot be
+            # compared. Offering the download is the safe answer: it is what
+            # a newer release would do, and a ValueError escaping this slot
+            # would abort the process.
+            logger.warning('Cannot compare the release tag %r', release)
+            outdated = True
+
+        if not outdated:
+            self.notify(title, QCoreApplication.translate('MainWindow', 'The current version is already the latest version.'))
+            return
+
+        text = QCoreApplication.translate('MainWindow', 'New version found {}, do you want to download now?').format(release)
+        if QMessageBox.question(self, title, text) == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl('https://github.com/up1and/tafor/releases'))
 
     def openSetting(self):
-        self.ensureVisible()
         self.settingDialog.reopen()
 
     def showAbout(self):
@@ -952,7 +983,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         else:
             register = QCoreApplication.translate('MainWindow', 'Unregistered')
 
-        box = QMessageBox(self)
+        box = QMessageBox()
         palette = box.palette()
         muted = palette.color(QPalette.PlaceholderText).name()
         link = palette.color(QPalette.Highlight).name()
@@ -976,7 +1007,6 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         if layout.itemAt(0).spacerItem():
             layout.takeAt(0)
         box.addButton(QMessageBox.Ok)
-        self.ensureVisible()
         box.exec()
 
     def openDocs(self):
@@ -1027,8 +1057,8 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         QCoreApplication.quit()
 
     def closeSenders(self):
-        for sender in (self.tafSender, self.trendSender, self.sigmetSender):
-            sender.close()
+        for feature in self.features:
+            feature.closeSenders()
 
     def closeDialogs(self):
         """Close every dialog the app owns, in one pass.
@@ -1039,33 +1069,24 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         the event loop has returned, on the way out of the process, so there
         is nothing to gain by destroying them early either.
         """
-        for dialog in (
-            self.tafSender, self.trendSender, self.sigmetSender, self.customSender,
-            self.tafEditor, self.trendEditor, self.sigmetEditor, self.licenseEditor,
-            self.settingDialog, self.chartViewer, self.logPanel,
-            *self.reminders.values(),
-        ):
+        for dialog in (self.customSender, self.licenseEditor, self.settingDialog, self.logPanel):
             dialog.close()
+        self.alerts.close()
+        for feature in self.features:
+            feature.close()
 
     def hideTray(self):
         self.tray.hide()
 
     def review(self, model):
         """Open the right sender for a card the user asked to review."""
-        if model.type in ('FC', 'FT'):
-            sender = self.tafSender
-        elif model.type in ('WS', 'WC', 'WV', 'WA'):
-            sender = self.sigmetSender
-        else:
-            return
-
-        sender.receive(model.message)
-        sender.show()
+        for feature in self.features:
+            if feature.review(model):
+                return
 
     def event(self, event):
         if event.type() == QEvent.WindowStateChange and self.isMinimized():
-            # The window is already minimised; take it off the taskbar
-            self.setWindowFlags(self.windowFlags() & Qt.Tool)
+            self.hide()
             self.tray.show()
             return True
         return super().event(event)

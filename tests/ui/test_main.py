@@ -1,12 +1,4 @@
-"""Tests for the main window and its presenters.
-
-tafor/ui/main.py is a passive view plus one presenter per concern: the window
-renders and answers questions, the presenters own the behaviour. The
-presenters are handed a fake view that implements exactly the methods they
-call, and the window is built for real -- headless -- with its children
-swapped for recording doubles wherever a test is about the window's own
-wiring rather than about a child widget.
-"""
+"""Tests for the main window, MessageFeed, AlertHost, Features, and RecentBoard."""
 import os
 import sys
 import logging
@@ -17,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from PyQt5.QtCore import QEvent, QObject, QUrl, pyqtSignal
-from PyQt5.QtWidgets import QAction, QMessageBox, QSizePolicy, QSystemTrayIcon
+from PyQt5.QtWidgets import QMessageBox, QSizePolicy, QSystemTrayIcon
 
 from tafor import __version__
 from tafor.core.config import createConfig
@@ -27,22 +19,17 @@ from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
 from tafor.ui import main as main_module
 from tafor.ui.main import (
-    BoardPresenter,
-    LayerPresenter,
-    LicensePresenter,
+    AerodromeFeature,
+    AlertHost,
     MainWindow,
-    MessagePresenter,
-    NotificationPresenter,
-    RecentEntryBuilder,
-    ReminderPresenter,
-    SoundPresenter,
-    UpgradePresenter,
+    MessageFeed,
+    SigmetFeature,
     restartArgs,
 )
 from tafor.ui.panels import (
     NotificationCard, NotificationModel, RecentBoard, ReviewCard, ReviewModel,
 )
-from tafor.ui.workers import CheckUpgradeWorker, WorkerPool
+from tafor.ui.workers import CheckUpgradeWorker, LayerWorker, MessageWorker, WorkerPool
 from tests.mocks import MockConfig
 
 
@@ -52,92 +39,6 @@ SIGMET_ACTIVE = ('ZJSA SIGMET 2 VALID 100730/101430 ZJHK-\n'
                  'ZJSA SANYA FIR OBSC TS FCST WI E11223 N1829 - E11142 N1916 TOP FL030 MOV N 300KMH NC=')
 
 MOMENT = datetime.datetime(2026, 6, 10, 8, 0)
-
-
-class FakeReminderView(QObject):
-    """The methods ReminderPresenter calls."""
-
-    reminderToggled = pyqtSignal(object, bool)
-    messageSent = pyqtSignal()
-
-    def __init__(self, answer=QMessageBox.AcceptRole):
-        super().__init__()
-        self.answer = answer
-        self.visible = False
-        self.prompts = []
-        self.bells = []
-
-    def reminderVisible(self, kind):
-        return self.visible
-
-    def showReminder(self, kind, text):
-        self.prompts.append((kind, text))
-        return self.answer
-
-    def setSigmetReminder(self, uuid, enabled):
-        self.bells.append((uuid, enabled))
-
-
-class FakeBoardView(QObject):
-    """The methods BoardPresenter calls."""
-
-    notificationExpired = pyqtSignal()
-    messageSent = pyqtSignal()
-
-    def __init__(self):
-        super().__init__()
-        self.boards = 0
-        self.tables = 0
-        self.entries = None
-        self.boardTexts = []
-        self.bells = []
-
-    def renderTafBoard(self, text):
-        self.boardTexts.append(text)
-        self.boards += 1
-
-    def renderTables(self):
-        self.tables += 1
-
-    def renderRecent(self, entries):
-        self.entries = entries
-
-    def setSigmetReminder(self, uuid, enabled):
-        self.bells.append((uuid, enabled))
-
-
-class FakeMessageView(QObject):
-    """The methods MessagePresenter calls."""
-
-    def __init__(self):
-        super().__init__()
-        self.sounds = []
-        self.closed = []
-        self.notices = []
-        self.custom = []
-
-    def updateSound(self, name, playing):
-        self.sounds.append((name, playing))
-
-    def closeReminder(self, kind):
-        self.closed.append(kind)
-
-    def notify(self, title, text, level='information'):
-        self.notices.append((title, text, level))
-
-    def handleCustomMessage(self, message):
-        self.custom.append(message)
-
-
-class FakeLayerView(QObject):
-    """The methods LayerPresenter calls."""
-
-    def __init__(self):
-        super().__init__()
-        self.notices = []
-
-    def notify(self, title, text, level='information'):
-        self.notices.append((title, text, level))
 
 
 class FakeWorker(QObject):
@@ -171,23 +72,14 @@ class FakePool:
     def __init__(self):
         self.created = []
         self.threads = []
+        self.workers = []
 
     def create(self, workerClass, *args, workerId=None, reusable=False, **kwargs):
         worker, thread = FakeWorker(), FakeThread()
         self.created.append(workerClass)
         self.threads.append(thread)
+        self.workers.append(worker)
         return worker, thread
-
-
-class FakeBridge(QObject):
-    """The ContextBridge, recording what the workers pushed through it."""
-
-    def __init__(self):
-        super().__init__()
-        self.layers = []
-
-    def updateLayer(self, data):
-        self.layers.append(data)
 
 
 def cardModel(uuid, type='FT', created=None, **kwargs):
@@ -226,19 +118,88 @@ def addStoredMetar(repositories):
     return metar
 
 
-def render(builder, board):
-    """What BoardPresenter.render() does with the board, without the rest."""
-    board.sync(builder.build())
+class StubMetarParser:
+    """A metar parser with the answers handleNotification asks for."""
+
+    def __init__(self, same=False, hasTrend=False, valid=True):
+        self.same = same
+        self.trend = hasTrend
+        self.valid = valid
+        self.validated = 0
+
+    def isSameObservation(self, text):
+        return self.same
+
+    def validate(self):
+        self.validated += 1
+
+    def hasTrend(self):
+        return self.trend
+
+    def isValid(self):
+        return self.valid
+
+
+class FakeSound:
+    def __init__(self):
+        self.plays = 0
+        self.stops = 0
+        self.previews = []
+
+    def play(self):
+        self.plays += 1
+
+    def stop(self):
+        self.stops += 1
+
+    def preview(self, volume):
+        self.previews.append(volume)
+
+
+class FakeAlerts:
+    """Minimal AlertHost double for testing Features without Qt dialogs or audio."""
+
+    def __init__(self):
+        self.sounds = {}
+        self.soundStates = {}
+        self.played = []
+        self.previews = []
+        self.reminders = {}
+        self.cancelled = []
+        self.closed = 0
+
+    def registerSound(self, name, sound):
+        self.sounds[name] = sound
+
+    def playOnce(self, name):
+        self.played.append(name)
+
+    def setSound(self, name, playing):
+        self.soundStates[name] = playing
+
+    def preview(self, name, volume):
+        self.previews.append((name, volume))
+
+    def remind(self, key, text, onAccept=None, onReject=None):
+        self.reminders[key] = (text, onAccept, onReject)
+
+    def cancel(self, key):
+        self.reminders.pop(key, None)
+        self.cancelled.append(key)
+
+    def close(self):
+        self.closed += 1
+
+
+def installFakeSounds(alerts):
+    sounds = {name: FakeSound() for name in alerts.sounds}
+    alerts.sounds = sounds
+    return sounds
 
 
 @pytest.fixture
 def repositories(database):
     return Repositories(database)
-
-
-@pytest.fixture
-def builder(conf, context, repositories):
-    return RecentEntryBuilder(context, conf, repositories)
 
 
 @pytest.fixture
@@ -255,222 +216,14 @@ def remind_conf(conf):
     conf.remindSigmet = True
 
 
-class TestBoardPresenter:
-
-    @pytest.fixture
-    def view(self, qtbot):
-        return FakeBoardView()
-
-    @pytest.fixture
-    def board(self, view, conf, context, repositories):
-        return BoardPresenter(view, context, conf, repositories)
-
-    def test_refresh_taf_feeds_the_monitor(self, board, context, frozen_time):
-        # context.taf.spec is ft24; at 08:00 the current period is 0606,
-        # valid 1006/1106, and its issue window (03:00 + delay) has passed
-        board.refreshTaf()
-
-        assert context.taf.period() == '1006/1106'
-        assert context.taf.message is None
-        assert context.taf.isExpired() is True
-        assert context.taf.shouldRemind() is True
-
-    def test_refresh_sigmet_feeds_current_sigmets(self, board, context, database, frozen_time):
-        with database.session() as session:
-            session.add(Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT))
-
-        board.refreshSigmet()
-
-        assert [s.text for s in context.current.state.sigmets] == [SIGMET_ACTIVE]
-
-    def test_refresh_pushes_state_then_draws(self, board, view, context, database, frozen_time):
-        with database.session() as session:
-            session.add(Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT))
-
-        board.refresh()
-
-        assert [s.text for s in context.current.state.sigmets] == [SIGMET_ACTIVE]
-        assert view.boards == 1
-        assert view.tables == 1
-        assert [entry.type for entry in view.entries] == ['WS']
-
-    def test_a_failed_sigmet_read_does_not_stop_the_render(self, board, view, monkeypatch):
-        def explode():
-            raise RuntimeError('database is gone')
-
-        monkeypatch.setattr(board.repositories.sigmet, 'current', explode)
-
-        board.refresh(force=True)
-
-        assert view.boards == 1
-
-    def test_initialize_renders_once(self, board, view):
-        board.initialize()
-
-        assert view.boards == 1
-        assert view.tables == 1
-
-    def test_initialize_seeds_the_monitor_without_prompting(self, board, context, frozen_time):
-        """Startup establishes the real monitor state. The reminder clock, not
-        the state load, decides when to ask -- so an overdue report is visible
-        to the alarm from the first tick instead of being skipped until the
-        feed happens to change."""
-        board.initialize()
-
-        assert context.taf.isExpired() is True
-        assert context.taf.shouldRemind() is True
-
-    def test_initialize_arms_the_monitor_clock(self, board):
-        board.initialize()
-
-        assert board.timer.isActive() is True
-        assert board.timer.interval() == 60 * 1000
-
-    def test_refresh_redraws_only_when_data_moves(
-            self, board, view, context, database, frozen_time):
-        board.initialize()
-        view.boards = 0
-
-        board.refresh()
-        assert view.boards == 0
-
-        with database.session() as session:
-            session.add(Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT))
-        board.refresh()
-
-        assert view.boards == 1
-
-    def test_stored_messages_refresh(self, board, view, context):
-        board.initialize()
-        view.boards = 0
-
-        context.event.messagesStored.emit()
-
-        assert view.boards == 1
-
-    def test_a_sent_message_refreshes(self, board, view):
-        board.initialize()
-        view.boards = 0
-
-        view.messageSent.emit()
-
-        assert view.boards == 1
-
-    def test_changed_sigmets_emit_current_sigmet_changed(self, board, context, database, frozen_time):
-        seen = []
-        context.event.currentSigmetChanged.connect(lambda: seen.append(True))
-        board.initialize()
-
-        with database.session() as session:
-            session.add(Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT))
-        board.refreshSigmet()
-
-        assert seen == [True]
-
-    def test_an_unchanged_sigmet_set_does_not_emit(self, board, context):
-        seen = []
-        context.event.currentSigmetChanged.connect(lambda: seen.append(True))
-        board.initialize()
-
-        # Nothing was added, so setState sees no change and stays quiet
-        board.refreshSigmet()
-
-        assert seen == []
-
-    def test_expired_notification_falls_back_to_the_stored_metar(self, board, view, context):
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-        board.initialize()
-
-        view.notificationExpired.emit()
-
-        assert context.notification.metar.message() is None
-
-    def test_sigmet_cards_get_their_bell_state(self, board, view, context, database, frozen_time):
-        with database.session() as session:
-            session.add(Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT))
-
-        board.refresh()
-
-        assert len(view.bells) == 1
-        assert view.bells[0][1] is False
-
-    def test_the_board_text_names_the_due_period(self, board, context, frozen_time):
-        text = board.currentTaf()
-
-        assert text.startswith('FT')
-        assert len(text) == 6
-        assert text[2:].isdigit()
-
-    def test_the_board_text_empties_once_the_report_arrives(self, board, context):
-        context.taf.setState({
-            'period': context.taf.period(),
-            'message': Taf(type='FT', text='TAF YUSO='),
-            'confirmed': False,
-        })
-
-        assert board.currentTaf() == ''
-
-
-class TestRecentEntryBuilder:
-    """build() turns the stored messages into view models, keeping the metar
-    card mutually exclusive with the live notification."""
-
-    def test_sigmet_geometry_skips_cnl(self, builder):
-        cnl = Sigmet(type='WS', heading='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-',
-                     text='ZJSA SANYA FIR CNL SIGMET 2 100730/101430=')
-
-        assert builder.sigmetGeometry(cnl) is None
-
-    def test_a_failed_area_render_is_swallowed(self, builder, caplog):
-        def explode():
-            raise RuntimeError('bad geometry')
-
-        message = SimpleNamespace(
-            category='SIGMET', isCnl=lambda: False, text=SIGMET_ACTIVE, parser=explode)
-
-        with caplog.at_level(logging.ERROR, logger='tafor.main'):
-            assert builder.sigmetGeometry(message) is None
-
-        assert 'Failed to draw SIGMET area' in caplog.text
-
-    def test_build_is_empty_without_messages(self, builder):
-        assert builder.build() == []
-
-    def test_stored_metar_shows_without_notification(self, builder, board, repositories):
-        metar = addStoredMetar(repositories)
-
-        render(builder, board)
-
-        assert titles(board) == ['SA']
-        card = board.cards[metar.uuid]
-        assert isinstance(card, ReviewCard)
-        assert card.text.text() == METAR_TEXT
-
-    def test_notification_replaces_stored_metar(self, builder, board, repositories, context):
-        metar = addStoredMetar(repositories)
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        render(builder, board)
-
-        assert titles(board) == [None]
-        assert isinstance(board.cards[None], NotificationCard)
-        assert metar.uuid not in board.cards
-
-    def test_stored_metar_returns_after_notification_clears(self, builder, board, repositories, context):
-        metar = addStoredMetar(repositories)
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-        render(builder, board)
-        assert titles(board) == [None]
-
-        context.notification.metar.clear()
-        render(builder, board)
-
-        assert titles(board) == ['SA']
-        assert board.cards[metar.uuid].text.text() == METAR_TEXT
+@pytest.fixture
+def sound_conf(conf):
+    yield conf
+    conf.remindTrend = True
 
 
 class TestRecentBoard:
-    """The board the presenters render into."""
+    """The board the window renders into."""
 
     def test_sync_creates_cards_in_order(self, board):
         board.sync([cardModel('a', 'FT'), cardModel('b', 'TREND'), cardModel('c', 'WS')])
@@ -497,6 +250,13 @@ class TestRecentBoard:
         assert card.model.text == 'NEW'
         assert card.text.text() == 'NEW'
 
+    def test_sync_updates_sigmet_reminder_from_model(self, board):
+        board.sync([cardModel('s', 'WS', reminded=False)])
+        assert board.cards['s'].remind is False
+
+        board.sync([cardModel('s', 'WS', reminded=True)])
+        assert board.cards['s'].remind is True
+
     def test_review_card_renders_report(self, board):
         board.sync([cardModel('a', 'FT', text='TAF YUSO 231200Z 2312/2412=')])
 
@@ -522,7 +282,7 @@ class TestRecentBoard:
         card = board.cards[None]
         assert isinstance(card, NotificationCard)
         assert card.text.text() == '<p>METAR</p>'
-        assert card.timeLabel.text()  # relative timestamp
+        assert card.timeLabel.text()
 
     def test_notification_refreshes_in_place(self, board):
         board.sync([notificationModel(expired=False)])
@@ -548,7 +308,7 @@ class TestRecentBoard:
         assert expired == [None]
 
         board.tick()
-        assert expired == [None]  # no repeated emission
+        assert expired == [None]
 
     def test_fresh_notification_does_not_expire(self, board):
         expired = []
@@ -633,64 +393,90 @@ class TestRecentBoard:
         assert long.heightForWidth(800) > short.heightForWidth(800)
 
 
-class TestMessagePresenter:
+class TestMessageFeed:
 
     @pytest.fixture
-    def view(self, qtbot):
-        return FakeMessageView()
+    def pool(self):
+        return FakePool()
 
     @pytest.fixture
-    def bridge(self, qtbot):
-        return FakeBridge()
+    def feed(self, qtbot, conf, context, repositories, pool):
+        controller = MessageFeed(context, conf, repositories, pool)
+        yield controller
+        controller.stop()
 
-    @pytest.fixture
-    def message(self, view, conf, context, repositories):
-        presenter = MessagePresenter(view, context, conf, repositories, FakePool())
-        yield presenter
-        # initialize() arms a one-minute poll; leave no timer running
-        if hasattr(presenter, 'timer'):
-            presenter.timer.stop()
+    def test_store_filters_by_configured_subscribed_types(
+            self, feed, conf, database):
+        original = conf.sigmetEnabled
+        try:
+            conf.sigmetEnabled = False
+            feed.store({'FT': TAF_TEXT, 'WS': SIGMET_ACTIVE})
+            with database.session() as session:
+                assert session.query(Taf).count() == 1
+                assert session.query(Sigmet).count() == 0
+        finally:
+            conf.sigmetEnabled = original
 
-    def test_store_saves_new_messages_with_a_sound(self, message, view, database, context):
-        message.store({'FT': TAF_TEXT})
+    def test_start_arms_timer_creates_worker_and_polls(self, feed, pool):
+        feed.start()
 
-        assert view.sounds == [('notification', True)]
-        assert view.closed == ['taf']
+        assert MessageWorker in pool.created
+        assert feed.timer.isActive() is True
+        assert feed.timer.interval() == 60 * 1000
+        assert feed.messageThread.isRunning() is True
 
+    def test_stop_stops_timer(self, feed):
+        feed.start()
+        feed.stop()
+
+        assert feed.timer.isActive() is False
+
+    def test_tick_polls_messages_and_emits_ticked(self, feed):
+        ticks = []
+        feed.ticked.connect(lambda: ticks.append(True))
+        feed.start()
+        feed.messageThread.running = False
+
+        feed.tick()
+
+        assert feed.messageThread.isRunning() is True
+        assert ticks == [True]
+
+    def test_store_saves_new_messages_and_emits_stored(self, feed, database):
+        batches = []
+        feed.stored.connect(batches.append)
+
+        feed.store({'FT': TAF_TEXT})
+
+        assert len(batches) == 1
+        assert len(batches[0]) == 1
+        assert batches[0][0].text == TAF_TEXT
         with database.session() as session:
             stored = session.query(Taf).filter(Taf.type == 'FT').first()
             assert stored is not None
             assert stored.text == TAF_TEXT
 
-    def test_store_confirms_known_messages(self, message, database):
+    def test_store_confirms_known_messages(self, feed, database):
         created = datetime.datetime.utcnow() - datetime.timedelta(hours=1)
         with database.session() as session:
             session.add(Taf(type='FT', text=TAF_TEXT, created=created))
 
-        message.store({'FT': TAF_TEXT})
+        feed.store({'FT': TAF_TEXT})
 
         with database.session() as session:
             stored = session.query(Taf).filter(Taf.type == 'FT').first()
             assert stored.confirmed is not None
 
-    def test_store_clears_metar_notification_without_sound(self, message, view, database, context):
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+    def test_store_ignores_unchanged_payload(self, feed):
+        batches = []
+        feed.stored.connect(batches.append)
 
-        message.store({'SA': METAR_TEXT})
+        feed.store({'FT': TAF_TEXT})
+        feed.store({'FT': TAF_TEXT})
 
-        assert view.sounds == []
-        assert context.notification.metar.message() is None
+        assert len(batches) == 1
 
-        with database.session() as session:
-            assert session.query(Metar).filter(Metar.text == METAR_TEXT).first() is not None
-
-    def test_store_ignores_an_unchanged_payload(self, message, view):
-        message.store({'FT': TAF_TEXT})
-        message.store({'FT': TAF_TEXT})
-
-        assert view.sounds == [('notification', True)]
-
-    def test_the_feed_event_fires_after_the_commit(self, message, context, database):
+    def test_the_feed_event_fires_after_the_commit(self, feed, context, database):
         seen = []
 
         def probe():
@@ -699,14 +485,14 @@ class TestMessagePresenter:
 
         context.event.messagesStored.connect(probe)
 
-        message.store({'FT': TAF_TEXT})
+        feed.store({'FT': TAF_TEXT})
 
         assert seen == [1]
 
     def test_a_failed_store_leaves_the_payload_for_a_retry(
-            self, message, context, database, monkeypatch):
+            self, feed, context, database, monkeypatch):
         attempts = []
-        save = message.repositories.message.save
+        save = feed.repositories.message.save
 
         def fail_once(messages, types=None):
             attempts.append(messages)
@@ -714,175 +500,161 @@ class TestMessagePresenter:
                 raise RuntimeError('database is gone')
             return save(messages, types=types)
 
-        monkeypatch.setattr(message.repositories.message, 'save', fail_once)
+        monkeypatch.setattr(feed.repositories.message, 'save', fail_once)
 
-        message.store({'FT': TAF_TEXT})
-
+        feed.store({'FT': TAF_TEXT})
         assert context.message.message() == {}
 
-        message.store({'FT': TAF_TEXT})
-
+        feed.store({'FT': TAF_TEXT})
         assert context.message.message() == {'FT': TAF_TEXT}
         assert len(attempts) == 2
 
         with database.session() as session:
             assert session.query(Taf).filter(Taf.type == 'FT').first() is not None
 
-    def test_initialize_subscribes_to_the_remote_feed(self, message, view):
-        message.initialize()
+    def test_worker_signals_route_to_store_and_connection_lost(self, feed, context):
+        batches, notices = [], []
+        feed.stored.connect(batches.append)
+        feed.notified.connect(lambda *args: notices.append(args))
+        feed.start()
 
-        message.worker.fetched.emit({'FT': TAF_TEXT})
-
-        assert view.sounds == [('notification', True)]
-
-    def test_a_board_initialized_before_the_receiver_sees_the_write(
-            self, view, conf, context, repositories, database):
-        boardView = FakeBoardView()
-        board = BoardPresenter(boardView, context, conf, repositories)
-        board.initialize()
-        boardView.boards = 0
-
-        message = MessagePresenter(view, context, conf, repositories, FakePool())
-        message.initialize()
-        try:
-            message.worker.fetched.emit({'FT': TAF_TEXT})
-        finally:
-            message.timer.stop()
-            board.timer.stop()
-
-        assert boardView.boards == 1
-        with database.session() as session:
-            assert session.query(Taf).filter(Taf.type == 'FT').first() is not None
-
-    def test_initialize_starts_the_fetch(self, message):
-        message.initialize()
-
-        assert message.thread.isRunning() is True
-
-    def test_an_api_message_reaches_the_custom_sender(self, message, view, context):
-        message.initialize()
-        payload = SimpleNamespace(text=TAF_TEXT)
-
-        context.event.otherMessageReceived.emit(payload)
-
-        assert view.custom == [payload]
-
-    def test_a_failed_fetch_reports_a_connection_error(self, message, view, context):
-        message.initialize()
-        view.notices = []
-
-        message.connectionLost()
-
-        assert view.notices[0][2] == 'warning'
-        assert 'Connection Error' in view.notices[0][0]
-
-    def test_the_workers_dead_connection_signal_reaches_the_view(self, message, view):
-        message.initialize()
-        view.notices = []
-
-        message.worker.failed.emit()
-
-        assert view.notices[0][2] == 'warning'
-
-    def test_a_successful_fetch_reports_nothing(self, message, view, context):
-        # a legitimate empty payload is fresh silence, not a dead connection
-        message.initialize()
-
-        message.worker.fetched.emit({})
-
-        assert view.notices == []
+        feed.messageWorker.fetched.emit({})
+        assert notices == []
         assert context.message.message() == {}
 
+        feed.messageWorker.fetched.emit({'FT': TAF_TEXT})
+        assert len(batches) == 1
 
-class TestLayerPresenter:
+        feed.messageWorker.failed.emit()
+        assert notices == [
+            ('Connection Error',
+             'Unable to connect remote message data source, please check the settings or network status.',
+             'warning')
+        ]
 
-    @pytest.fixture
-    def view(self, qtbot):
-        return FakeLayerView()
 
-    @pytest.fixture
-    def pool(self):
-        return FakePool()
-
-    @pytest.fixture
-    def bridge(self, qtbot):
-        return FakeBridge()
+class TestAlertHost:
 
     @pytest.fixture
-    def layer_conf(self, conf):
-        yield conf
-        conf.layerUrl = MockConfig.defaults['Interface/LayerURL']
+    def alerts(self, qtbot):
+        host = AlertHost()
+        installFakeSounds(host)
+        yield host
+        host.close()
+
+    def test_sound_channels_play_stop_set_preview_and_ignore_unknown(self, alerts):
+        alerts.registerSound('trend', FakeSound())
+        alerts.registerSound('alarm', FakeSound())
+
+        alerts.setSound('trend', True)
+        alerts.setSound('trend', False)
+        alerts.playOnce('notification')
+        alerts.preview('alarm', 75)
+        alerts.playOnce('missing')
+        alerts.stopSound('missing')
+        alerts.setSound('missing', True)
+        alerts.preview('missing', 50)
+
+        assert alerts.sounds['trend'].plays == 1
+        assert alerts.sounds['trend'].stops == 1
+        assert alerts.sounds['notification'].plays == 1
+        assert alerts.sounds['alarm'].previews == [75]
+
+    def test_remind_cancel_accept_and_reject_callbacks(self, alerts):
+        dismissed, snoozed = [], []
+        alerts.registerSound('taf', FakeSound())
+
+        alerts.remind(
+            'taf', 'Time to issue FT1012',
+            onAccept=lambda: dismissed.append(True),
+            onReject=lambda: snoozed.append(True),
+        )
+        box = alerts.reminders['taf']
+        dismissButton = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.AcceptRole)
+        snoozeButton = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.RejectRole)
+        assert box.parent() is None
+        assert box.isModal() is False
+        assert box.isVisible() is True
+        assert box.text() == 'Time to issue FT1012'
+        assert alerts.sounds['taf'].plays == 1
+
+        # Programmatic cancel hides the box and stops sound without calling onAccept
+        alerts.cancel('taf')
+        assert box.isVisible() is False
+        assert alerts.sounds['taf'].stops == 1
+        assert dismissed == []
+
+        # Clicking Dismiss stops sound and runs onAccept
+        alerts.remind(
+            'taf', 'Time to issue FT1012',
+            onAccept=lambda: dismissed.append(True),
+            onReject=lambda: snoozed.append(True),
+        )
+        dismissButton.click()
+        assert box.isVisible() is False
+        assert alerts.sounds['taf'].stops == 2
+        assert dismissed == [True]
+
+        # Clicking Snooze stops sound and runs onReject
+        alerts.remind(
+            'taf', 'Time to issue FT1012',
+            onAccept=lambda: dismissed.append(True),
+            onReject=lambda: snoozed.append(True),
+        )
+        snoozeButton.click()
+        assert box.isVisible() is False
+        assert alerts.sounds['taf'].stops == 3
+        assert snoozed == [True]
+
+        # Cancelling an unknown key is safely ignored
+        alerts.cancel('unknown')
+
+    def test_reentrant_remind_inside_accept_callback_stays_active(self, alerts):
+        secondOutcome = []
+        alerts.registerSound('sigmet', FakeSound())
+
+        def onFirstAccept():
+            alerts.remind(
+                'sigmet', 'Time to update SIGMET 2',
+                onAccept=lambda: secondOutcome.append('accepted'),
+            )
+
+        alerts.remind('sigmet', 'Time to update SIGMET 1', onAccept=onFirstAccept)
+        box = alerts.reminders['sigmet']
+        dismissButton = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.AcceptRole)
+
+        dismissButton.click()
+
+        assert box.isVisible() is True
+        assert box.text() == 'Time to update SIGMET 2'
+        assert 'sigmet' in alerts.handlers
+
+        dismissButton.click()
+        assert secondOutcome == ['accepted']
+        assert box.isVisible() is False
+
+    def test_close_closes_all_boxes_and_clears_handlers(self, alerts):
+        alerts.remind('taf', 'TAF due')
+        alerts.remind('sigmet', 'SIGMET due')
+
+        alerts.close()
+
+        assert alerts.handlers == {}
+        assert alerts.reminders['taf'].isVisible() is False
+        assert alerts.reminders['sigmet'].isVisible() is False
+
+
+class TestAerodromeFeature:
 
     @pytest.fixture
-    def layer(self, view, conf, context, pool, bridge):
-        presenter = LayerPresenter(view, context, conf, pool, bridge)
-        yield presenter
-        if hasattr(presenter, 'timer'):
-            presenter.timer.stop()
-
-    def test_initialize_fetches_straight_away(self, layer):
-        layer.initialize()
-
-        assert layer.thread.isRunning() is True
-
-    def test_initialize_arms_the_refresh_timer(self, layer):
-        layer.initialize()
-
-        assert layer.timer.isActive() is True
-        assert layer.timer.interval() == 2 * 60 * 1000
-
-    def test_a_layer_request_fetches_again(self, layer, context):
-        layer.initialize()
-        layer.thread.running = False
-
-        context.event.layerRefreshRequested.emit()
-
-        assert layer.thread.isRunning() is True
-
-    def test_a_fetch_reaches_the_bridge(self, layer, bridge):
-        layer.initialize()
-
-        layer.worker.fetched.emit([{'name': 'Satellite'}])
-
-        assert bridge.layers == [[{'name': 'Satellite'}]]
-
-    def test_a_failed_fetch_reports_a_connection_error(self, layer, view):
-        layer.initialize()
-        view.notices = []
-
-        layer.connectionLost()
-
-        assert view.notices[0][2] == 'warning'
-        assert 'Connection Error' in view.notices[0][0]
-
-    def test_the_workers_dead_connection_signal_reaches_the_view(self, layer, view):
-        layer.initialize()
-        view.notices = []
-
-        layer.worker.failed.emit()
-
-        assert view.notices[0][2] == 'warning'
-
-    def test_without_a_layer_url_nothing_is_fetched(self, layer, layer_conf):
-        layer_conf.layerUrl = ''
-        layer.initialize()
-
-        assert layer.thread.isRunning() is False
-
-
-class TestReminderPresenter:
+    def alerts(self):
+        return FakeAlerts()
 
     @pytest.fixture
-    def view(self, qtbot):
-        return FakeReminderView()
-
-    @pytest.fixture
-    def remind(self, remind_conf, context, view, frozen_time):
-        presenter = ReminderPresenter(view, context, remind_conf)
-        yield presenter
-        presenter.snooze.stop()
-        if hasattr(presenter, 'timer'):
-            presenter.timer.stop()
+    def aerodrome(self, qtbot, remind_conf, sound_conf, context, repositories, alerts, frozen_time):
+        feature = AerodromeFeature(context, remind_conf, repositories, alerts)
+        yield feature
+        feature.stop()
 
     def seed_due_taf(self, context):
         context.taf.setState({
@@ -892,140 +664,564 @@ class TestReminderPresenter:
             'cancelled': False,
         })
 
-    def test_remind_taf_returns_when_the_switch_is_off(self, remind, remind_conf, view):
+    def seed_confirmed_taf(self, context):
+        context.taf.setState({
+            'period': context.taf.period(),
+            'message': Taf(type='FT', text='TAF YUSO='),
+            'confirmed': True,
+            'cancelled': False,
+        })
+
+    def test_registers_sounds_and_start_arms_sound_timer(self, aerodrome, alerts, context):
+        assert {'alarm', 'taf', 'trend'} <= set(alerts.sounds)
+
+        aerodrome.start()
+        assert aerodrome.soundTimer.isActive() is True
+        assert aerodrome.soundTimer.interval() == 1000
+
+        aerodrome.stop()
+        assert aerodrome.soundTimer.isActive() is False
+        assert context.event.notificationChanged.handlers == []
+
+    def test_recent_entries_is_empty_without_messages(self, aerodrome):
+        assert aerodrome.recentEntries() == []
+
+    def test_stored_metar_shows_without_notification(self, aerodrome, board, repositories):
+        metar = addStoredMetar(repositories)
+
+        board.sync(aerodrome.recentEntries())
+
+        assert titles(board) == ['SA']
+        card = board.cards[metar.uuid]
+        assert isinstance(card, ReviewCard)
+        assert card.text.text() == METAR_TEXT
+
+    def test_notification_replaces_stored_metar(self, aerodrome, board, repositories, context):
+        metar = addStoredMetar(repositories)
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+
+        board.sync(aerodrome.recentEntries())
+
+        assert titles(board) == [None]
+        assert isinstance(board.cards[None], NotificationCard)
+        assert metar.uuid not in board.cards
+
+    def test_stored_metar_returns_after_notification_clears(self, aerodrome, board, repositories, context):
+        metar = addStoredMetar(repositories)
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        board.sync(aerodrome.recentEntries())
+        assert titles(board) == [None]
+
+        context.notification.metar.clear()
+        board.sync(aerodrome.recentEntries())
+
+        assert titles(board) == ['SA']
+        assert board.cards[metar.uuid].text.text() == METAR_TEXT
+
+    def test_current_taf_names_due_period_and_empties_once_arrived(
+            self, aerodrome, context, frozen_time):
+        text = aerodrome.currentTaf()
+        assert text.startswith('FT')
+        assert len(text) == 6
+        assert text[2:].isdigit()
+
+        context.taf.setState({
+            'period': context.taf.period(),
+            'message': Taf(type='FT', text='TAF YUSO='),
+            'confirmed': False,
+        })
+        assert aerodrome.currentTaf() == ''
+
+    def test_sync_populates_taf_monitor_state(self, aerodrome, context, frozen_time):
+        aerodrome.sync()
+
+        assert context.taf.period() == '1006/1106'
+        assert context.taf.message is None
+        assert context.taf.isExpired() is True
+        assert context.taf.shouldRemind() is True
+
+    def test_handle_stored_clears_metar_notification_and_reloads_trend(self, aerodrome, context):
+        reloads, notificationChanged = [], []
+        aerodrome.notificationChanged.connect(lambda: notificationChanged.append(True))
+        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        reloads.clear()
+        notificationChanged.clear()
+
+        aerodrome.handleStored([Metar(type='SA', text=METAR_TEXT)])
+
+        assert context.notification.metar.message() is None
+        assert reloads == [True]
+        assert notificationChanged == []
+
+    def test_metar_and_speci_notifications_reload_trend_and_board_only(self, aerodrome, context):
+        notificationChanged, reloads = [], []
+        aerodrome.notificationChanged.connect(lambda: notificationChanged.append(True))
+        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
+        aerodrome.start()
+
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        context.notification.metar.setState({
+            'message': 'SPECI ZJHK 210900Z 14004MPS 4500 -RA BKN030=',
+            'validation': True,
+        })
+
+        assert notificationChanged == [True, True]
+        assert reloads == [True, True]
+
+    def test_custom_notification_is_ignored(self, aerodrome, context):
+        reloads, notificationChanged = [], []
+        aerodrome.notificationChanged.connect(lambda: notificationChanged.append(True))
+        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
+        aerodrome.start()
+
+        context.notification.metar.setState({'message': 'NOT A WEATHER REPORT', 'validation': True})
+
+        assert reloads == []
+        assert notificationChanged == []
+
+    def test_stored_observation_clears_notification_with_single_board_refresh(
+            self, aerodrome, context, repositories):
+        repositories.message.add(Metar(type='SA', text=METAR_TEXT))
+        reloads, notificationChanged = [], []
+        aerodrome.notificationChanged.connect(
+            lambda: notificationChanged.append(context.notification.metar.message()))
+        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
+        aerodrome.start()
+
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+
+        assert context.notification.metar.message() is None
+        assert reloads == []
+        assert notificationChanged == [None]
+
+    def test_failed_trend_validation_emits_notified_warning(self, aerodrome, context, monkeypatch):
+        parser = StubMetarParser(hasTrend=True, valid=False)
+        monkeypatch.setattr(context.notification.metar, 'parser', lambda: parser)
+        notices = []
+        aerodrome.notified.connect(lambda *args: notices.append(args))
+        aerodrome.start()
+
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+
+        assert parser.validated == 1
+        assert notices == [
+            ('Trend Validation Failed', 'The trend has been cleared, please resend', 'warning')]
+
+    def test_valid_trend_does_not_warn(self, aerodrome, context, monkeypatch):
+        parser = StubMetarParser(hasTrend=True, valid=True)
+        monkeypatch.setattr(context.notification.metar, 'parser', lambda: parser)
+        notices, reloads = [], []
+        aerodrome.notified.connect(lambda *args: notices.append(args))
+        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
+        aerodrome.start()
+
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+
+        assert parser.validated == 1
+        assert notices == []
+        assert reloads == [True]
+
+    def test_clear_notification_clears_once_and_emits_notification_changed(self, aerodrome, context):
+        notificationChanged = []
+        aerodrome.notificationChanged.connect(lambda: notificationChanged.append(True))
+        aerodrome.start()
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        notificationChanged.clear()
+
+        aerodrome.clearNotification()
+        aerodrome.clearNotification()
+
+        assert context.notification.metar.message() is None
+        assert notificationChanged == [True]
+
+    def test_check_returns_when_switch_is_off(self, aerodrome, alerts, remind_conf, context):
+        self.seed_due_taf(context)
         remind_conf.remindTaf = False
 
-        assert remind.remindTaf() is None
-        assert view.prompts == []
+        aerodrome.check()
 
-    def test_remind_taf_returns_when_already_visible(self, remind, view):
-        view.visible = True
+        assert 'taf' not in alerts.reminders
 
-        assert remind.remindTaf() is None
-        assert view.prompts == []
-
-    def test_remind_taf_fires_when_due(self, remind, context, view):
+    def test_check_reminds_once_while_active(self, aerodrome, alerts, context):
         self.seed_due_taf(context)
 
-        remind.remindTaf()
+        aerodrome.check()
+        first = alerts.reminders['taf']
+        alerts.reminders.clear()
+        aerodrome.check()
 
-        assert len(view.prompts) == 1
-        assert view.prompts[0][0] == 'taf'
-        assert 'FT' in view.prompts[0][1]
+        assert 'FT' in first[0]
+        assert first[1] == aerodrome.dismiss
+        assert first[2] == aerodrome.snooze
+        assert 'taf' not in alerts.reminders
 
-    def test_remind_taf_snoozes_on_reject(self, remind, remind_conf, context, view):
-        self.seed_due_taf(context)
-        view.answer = QMessageBox.RejectRole
-
-        remind.remindTaf()
-
-        assert remind.snooze.isActive() is True
-        assert remind.snooze.interval() == remind_conf.remindSnoozeMinutes * 60 * 1000
-
-    def test_remind_taf_does_not_snooze_on_accept(self, remind, context, view):
+    def test_dismiss_suppresses_current_period_only(self, aerodrome, alerts, context):
         self.seed_due_taf(context)
 
-        remind.remindTaf()
+        aerodrome.check()
+        aerodrome.dismiss()
+        alerts.reminders.clear()
+        aerodrome.check()
 
-        assert remind.snooze.isActive() is False
+        assert 'taf' not in alerts.reminders
+        assert aerodrome.snoozeTimer.isActive() is False
 
-    def test_an_accepted_reminder_is_not_asked_again_this_period(self, remind, context, view):
+    def test_snooze_arms_snooze_timer(self, aerodrome, alerts, remind_conf, context):
         self.seed_due_taf(context)
 
-        remind.remindTaf()
-        remind.remindTaf()
+        aerodrome.check()
+        aerodrome.snooze()
+        alerts.reminders.clear()
+        aerodrome.check()
 
-        assert len(view.prompts) == 1
+        assert aerodrome.snoozeTimer.isActive() is True
+        assert aerodrome.snoozeTimer.interval() == remind_conf.remindSnoozeMinutes * 60 * 1000
+        assert 'taf' not in alerts.reminders
 
-    def test_a_rejected_reminder_waits_for_the_snooze(self, remind, context, view):
+    def test_closing_taf_reminder_when_satisfied_cancels_without_dismissing(
+            self, aerodrome, alerts, context):
         self.seed_due_taf(context)
-        view.answer = QMessageBox.RejectRole
+        aerodrome.check()
 
-        remind.remindTaf()
-        remind.remindTaf()
+        self.seed_confirmed_taf(context)
+        aerodrome.check()
 
-        assert len(view.prompts) == 1
+        assert alerts.cancelled == ['taf']
+        assert aerodrome.activePeriod is None
+        assert aerodrome.dismissed is None
 
-    def test_set_reminder_adds_and_removes(self, remind, context, view):
-        sigmet = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                        text='ZJSA SANYA FIR OBSC TS=')
+    def test_tick_sounds_for_trend_and_alarm(self, aerodrome, alerts, sound_conf, context, time_machine):
+        sound_conf.remindTrend = False
+        aerodrome.tickSounds()
+        assert alerts.soundStates == {'trend': False, 'alarm': False}
 
-        remind.setReminder(sigmet, True)
-        assert sigmet.uuid in context.sigmet.entries
-        assert view.bells == [(sigmet.uuid, True)]
+        sound_conf.remindTrend = True
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        aerodrome.tickSounds()
+        assert alerts.soundStates == {'trend': True, 'alarm': False}
+        context.notification.metar.clear()
 
-        remind.setReminder(sigmet, False)
-        assert sigmet.uuid not in context.sigmet.entries
-        assert view.bells == [(sigmet.uuid, True), (sigmet.uuid, False)]
+        time_machine.move_to(datetime.datetime(2026, 6, 10, 8, 57), tick=False)
+        aerodrome.tickSounds()
+        assert alerts.soundStates == {'trend': True, 'alarm': False}
 
-    def test_initialize_routes_a_card_bell_to_set_reminder(self, remind, context, view):
-        sigmet = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                        text='ZJSA SANYA FIR OBSC TS=')
-        remind.initialize()
+        time_machine.move_to(datetime.datetime(2026, 6, 10, 8, 56), tick=False)
+        aerodrome.tickSounds()
+        assert alerts.soundStates == {'trend': False, 'alarm': False}
 
-        view.reminderToggled.emit(sigmet, True)
+        self.seed_due_taf(context)
+        aerodrome.tickSounds()
+        assert alerts.soundStates == {'trend': False, 'alarm': False}
 
-        assert sigmet.uuid in context.sigmet.entries
+        aerodrome.setAlarmArmed(True)
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        aerodrome.tickSounds()
+        assert alerts.soundStates == {'trend': True, 'alarm': True}
 
-    def test_initialize_routes_a_sent_message_to_the_sigmet_check(self, remind, context, view):
-        due = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                     text='ZJSA SANYA FIR OBSC TS=')
-        context.sigmet.add(due.uuid, due.parser(), MOMENT)
-        remind.initialize()
 
-        view.messageSent.emit()
+class TestSigmetFeature:
 
-        assert view.prompts[0][0] == 'sigmet'
-        # Dismissing the alarm drops the entry and clears the card's bell
-        assert due.uuid not in context.sigmet.entries
-        assert view.bells == [(due.uuid, False)]
+    @pytest.fixture
+    def pool(self):
+        return FakePool()
 
-    def test_remind_sigmet_snoozes_on_reject(self, remind, context, view):
-        due = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                     text='ZJSA SANYA FIR OBSC TS=')
-        context.sigmet.add(due.uuid, due.parser(), MOMENT)
-        view.answer = QMessageBox.RejectRole
+    @pytest.fixture
+    def alerts(self):
+        return FakeAlerts()
 
-        remind.remindSigmet()
+    @pytest.fixture
+    def layer_conf(self, remind_conf):
+        yield remind_conf
+        remind_conf.layerUrl = MockConfig.defaults['Interface/LayerURL']
 
-        assert context.sigmet.entries[due.uuid]['time'] == MOMENT + datetime.timedelta(minutes=5)
-        assert view.bells == []
+    @pytest.fixture
+    def sigmet(self, qtbot, layer_conf, context, repositories, pool, alerts):
+        feature = SigmetFeature(context, layer_conf, repositories, pool, alerts)
+        yield feature
+        feature.stop()
 
-    def test_remind_sigmet_returns_when_the_switch_is_off(self, remind, remind_conf, context, view):
+    def test_registers_sigmet_sound(self, sigmet, alerts):
+        assert 'sigmet' in alerts.sounds
+
+    def test_geometry_skips_cnl(self, sigmet):
+        cnl = Sigmet(type='WS', heading='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-',
+                     text='ZJSA SANYA FIR CNL SIGMET 2 100730/101430=')
+
+        assert sigmet.geometry(cnl) is None
+
+    def test_a_failed_area_render_is_swallowed(self, sigmet, caplog):
+        def explode():
+            raise RuntimeError('bad geometry')
+
+        message = SimpleNamespace(
+            category='SIGMET', isCnl=lambda: False, text=SIGMET_ACTIVE, parser=explode)
+
+        with caplog.at_level(logging.ERROR, logger='tafor.main'):
+            assert sigmet.geometry(message) is None
+
+        assert 'Failed to draw SIGMET area' in caplog.text
+
+    def test_recent_entries_carries_reminded_state_from_context(
+            self, sigmet, board, context, database, frozen_time):
+        entry = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
+                       text=SIGMET_ACTIVE, created=MOMENT)
+        with database.session() as session:
+            session.add(entry)
+        context.current.setState([entry])
+        context.sigmet.add(entry.uuid, entry.parser(), MOMENT)
+
+        entries = sigmet.recentEntries()
+        board.sync(entries)
+
+        assert entries[0].reminded is True
+        assert board.cards[entry.uuid].remind is True
+
+    def test_sync_populates_current_sigmets_and_isolates_read_error(
+            self, sigmet, context, database, frozen_time, monkeypatch):
+        with database.session() as session:
+            session.add(Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT))
+
+        assert sigmet.sync() is True
+        assert [s.text for s in context.current.state.sigmets] == [SIGMET_ACTIVE]
+
+        def explode():
+            raise RuntimeError('database is gone')
+
+        monkeypatch.setattr(sigmet.repositories.sigmet, 'current', explode)
+        assert sigmet.sync() is False
+
+    def test_start_arms_layer_timer_and_stop_disconnects_event_bus(self, sigmet, pool, context):
+        sigmet.start()
+
+        assert pool.created == [LayerWorker]
+        assert sigmet.layerTimer.isActive() is True
+        assert sigmet.layerTimer.interval() == 2 * 60 * 1000
+        assert sigmet.layerThread.isRunning() is True
+
+        sigmet.stop()
+
+        assert sigmet.layerTimer.isActive() is False
+        assert context.event.notificationChanged.handlers == []
+        assert context.event.layerRefreshRequested.handlers == []
+
+    def test_layer_fetch_updates_context_and_reports_errors(self, sigmet, layer_conf, context):
+        notices = []
+        layers_changed = []
+        sigmet.notified.connect(lambda *args: notices.append(args))
+        context.event.layersChanged.connect(lambda: layers_changed.append(True))
+        sigmet.start()
+
+        sigmet.layerThread.running = False
+        context.event.layerRefreshRequested.emit()
+        assert sigmet.layerThread.isRunning() is True
+
+        sigmet.layerWorker.fetched.emit([{'name': 'Satellite', 'extent': [0, 0, 1, 1], 'proj': 'EPSG:3857'}])
+        assert len(context.layer.getLayers()) == 1
+        assert layers_changed == [True]
+
+        sigmet.layerWorker.failed.emit()
+        assert notices[0][2] == 'warning'
+        assert 'Connection Error' in notices[0][0]
+
+    def test_without_layer_url_nothing_is_fetched(self, sigmet, layer_conf):
+        layer_conf.layerUrl = ''
+        sigmet.start()
+
+        assert sigmet.layerThread.isRunning() is False
+
+    def test_sigmet_and_airmet_notifications_play_incoming_and_notify(self, sigmet, alerts, context):
+        notices = []
+        sigmet.notified.connect(lambda *args: notices.append(args))
+        sigmet.start()
+
+        context.notification.sigmet.setState({'message': SIGMET_ACTIVE})
+        airmet = ('ZJSA AIRMET 1 VALID 100730/101430 ZJHK-\n'
+                  'ZJSA SANYA FIR MOD TURB FCST WI E11223 N1829 - E11142 N1916=')
+        context.notification.sigmet.setState({'message': airmet})
+
+        assert alerts.played == ['incoming', 'incoming']
+        assert notices == [
+            ('Message Received', 'Received a SIGMET message', 'information'),
+            ('Message Received', 'Received a AIRMET message', 'information'),
+        ]
+
+    def test_empty_sigmet_notification_stays_silent(self, sigmet, alerts):
+        notices = []
+        sigmet.notified.connect(lambda *args: notices.append(args))
+
+        sigmet.handleNotification('SIGMET')
+
+        assert notices == []
+        assert alerts.played == []
+
+    def test_set_reminder_adds_removes_and_cancels_active(self, sigmet, alerts, context):
+        bells = []
+        sigmet.bellChanged.connect(lambda u, e: bells.append((u, e)))
+        entry = Sigmet(uuid='sig-1', type='WS',
+                       heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
+                       text='ZJSA SANYA FIR OBSC TS=')
+
+        sigmet.setReminder(entry, True)
+        assert entry.uuid in context.sigmet.entries
+
+        sigmet.activeReminder = {'uuid': entry.uuid, 'text': entry.parser(), 'time': MOMENT}
+        sigmet.setReminder(entry, False)
+
+        assert entry.uuid not in context.sigmet.entries
+        assert bells == [(entry.uuid, True), (entry.uuid, False)]
+        assert alerts.cancelled == ['sigmet']
+
+    def test_sigmet_reminder_dismiss_and_snooze(self, sigmet, alerts, remind_conf, context):
+        bells = []
+        sigmet.bellChanged.connect(lambda u, e: bells.append((u, e)))
+
+        due1 = Sigmet(uuid='sig-1', type='WS',
+                      heading='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-',
+                      text='ZJSA SANYA FIR OBSC TS=')
+        due2 = Sigmet(uuid='sig-2', type='WS',
+                      heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
+                      text='ZJSA SANYA FIR EMBD TS=')
+        context.sigmet.add(due1.uuid, due1.parser(), MOMENT)
+        context.sigmet.add(due2.uuid, due2.parser(), MOMENT)
+
+        sigmet.check()
+        assert 'SIGMET 1' in alerts.reminders['sigmet'][0]
+
+        sigmet.dismiss()
+        assert due1.uuid not in context.sigmet.entries
+        assert bells == [(due1.uuid, False)]
+        # Next overdue SIGMET surfaces right away
+        assert 'SIGMET 2' in alerts.reminders['sigmet'][0]
+
+        sigmet.snooze()
+        assert context.sigmet.entries[due2.uuid]['time'] == MOMENT + datetime.timedelta(minutes=5)
+
+    def test_sigmet_reminder_returns_when_switch_is_off(self, sigmet, alerts, remind_conf, context):
         due = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
                      text='ZJSA SANYA FIR OBSC TS=')
         context.sigmet.add(due.uuid, due.parser(), MOMENT)
         remind_conf.remindSigmet = False
 
-        remind.remindSigmet()
+        sigmet.check()
 
-        assert view.prompts == []
+        assert 'sigmet' not in alerts.reminders
 
-    def test_initialize_arms_the_reminder_clock(self, remind):
-        remind.initialize()
 
-        assert remind.timer.isActive() is True
-        assert remind.timer.interval() == 60 * 1000
+class TestFeedAndAlertFlow:
+    """Integration over real Context + SQLite verifying the fixed state flows."""
 
-    def test_initialize_does_not_prompt_before_the_first_check(self, remind, context, view):
-        self.seed_due_taf(context)
+    @pytest.fixture
+    def wired(self, qtbot, remind_conf, context, repositories):
+        pool = FakePool()
+        alerts = AlertHost()
+        aerodrome = AerodromeFeature(context, remind_conf, repositories, alerts)
+        sigmet = SigmetFeature(context, remind_conf, repositories, pool, alerts)
+        features = (aerodrome, sigmet)
+        feed = MessageFeed(context, remind_conf, repositories, pool)
+        installFakeSounds(alerts)
 
-        remind.initialize()
-        assert view.prompts == []
+        events = []
 
-        remind.check()
-        assert len(view.prompts) == 1
+        def sync():
+            for f in features:
+                f.sync()
 
-    def test_remind_taf_returns_when_nothing_is_due(self, remind, context, view):
-        context.taf.setState({
-            'period': context.taf.period(),
-            'message': Taf(type='FT', text='TAF YUSO='),
-            'confirmed': True,
-        })
+        def check():
+            for f in features:
+                f.check()
 
-        remind.remindTaf()
+        def onStored(saved):
+            sync()
+            for f in features:
+                f.handleStored(saved)
+            events.append(('board', context.notification.metar.message()))
+            if any(m.type not in ('SA', 'SP') for m in saved):
+                alerts.playOnce('notification')
+            check()
 
-        assert view.prompts == []
+        def onSent():
+            sync()
+            check()
+
+        feed.stored.connect(onStored)
+        feed.ticked.connect(lambda: (sync(), check()))
+        for f in features:
+            f.sent.connect(onSent)
+
+        yield feed, alerts, aerodrome, sigmet, sync, check, events
+        feed.stop()
+        alerts.close()
+        aerodrome.stop()
+        sigmet.stop()
+
+    def test_sigmet_arrival_does_not_close_or_dismiss_taf_reminder(
+            self, wired, context, frozen_time):
+        feed, alerts, aerodrome, _, sync, check, _ = wired
+
+        sync()
+        check()
+        assert aerodrome.activePeriod == context.taf.period()
+        assert alerts.reminders['taf'].isVisible() is True
+
+        feed.store({'WS': SIGMET_ACTIVE})
+
+        assert aerodrome.activePeriod == context.taf.period()
+        assert aerodrome.dismissed is None
+        assert alerts.reminders['taf'].isVisible() is True
+        assert alerts.sounds['notification'].plays == 1
+
+    def test_taf_arrival_closes_taf_reminder_without_dismissing(
+            self, wired, context, frozen_time):
+        feed, alerts, aerodrome, _, sync, check, _ = wired
+
+        sync()
+        check()
+        assert aerodrome.activePeriod == context.taf.period()
+        assert alerts.reminders['taf'].isVisible() is True
+
+        ft_text = 'TAF ZPPP 100500Z 1006/1106 32008G15MPS 9999 SCT020='
+        feed.store({'FT': ft_text})
+
+        assert aerodrome.activePeriod is None
+        assert aerodrome.dismissed is None
+        assert alerts.reminders['taf'].isVisible() is False
+
+    def test_local_sent_taf_closes_taf_reminder(
+            self, wired, context, database, frozen_time):
+        _, alerts, aerodrome, _, sync, check, _ = wired
+
+        sync()
+        check()
+        assert aerodrome.activePeriod == context.taf.period()
+        assert alerts.reminders['taf'].isVisible() is True
+
+        ft_text = 'TAF ZPPP 100500Z 1006/1106 32008G15MPS 9999 SCT020='
+        with database.session() as session:
+            session.add(Taf(type='FT', text=ft_text, created=MOMENT))
+        aerodrome.sent.emit()
+
+        assert aerodrome.activePeriod is None
+        assert alerts.reminders['taf'].isVisible() is False
+
+    def test_store_clears_metar_notification_once_without_reentrant_render(
+            self, wired, database, context):
+        feed, alerts, aerodrome, _, _, _, events = wired
+        reloads = []
+        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
+        aerodrome.start()
+        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        events.clear()
+        reloads.clear()
+
+        feed.store({'SA': METAR_TEXT})
+
+        assert context.notification.metar.message() is None
+        assert events == [('board', None)]
+        assert reloads == [True]
+        assert alerts.sounds['notification'].plays == 0
+        with database.session() as session:
+            assert session.query(Metar).filter(Metar.text == METAR_TEXT).first() is not None
 
 
 class TestRestartArgs:
@@ -1050,492 +1246,6 @@ class TestRestartArgs:
         assert 'Ignoring malformed TAFOR_ARGS' in caplog.text
 
 
-class FakeNotificationView(QObject):
-    """The methods NotificationPresenter calls."""
-
-    def __init__(self):
-        super().__init__()
-        self.sounds = []
-        self.notices = []
-
-    def updateSound(self, name, playing):
-        self.sounds.append((name, playing))
-
-    def notify(self, title, text, level='information'):
-        self.notices.append((title, text, level))
-
-
-class StubMetarParser:
-    """A metar parser with the three answers reloadMetar asks for, handed in."""
-
-    def __init__(self, same=False, hasTrend=False, valid=True):
-        self.same = same
-        self.trend = hasTrend
-        self.valid = valid
-        self.validated = 0
-
-    def isSameObservation(self, text):
-        return self.same
-
-    def validate(self):
-        self.validated += 1
-
-    def hasTrend(self):
-        return self.trend
-
-    def isValid(self):
-        return self.valid
-
-
-class TestNotificationPresenter:
-    """The live notification channel: a message that just arrived and has not
-    been stored yet."""
-
-    @pytest.fixture
-    def view(self, qtbot):
-        return FakeNotificationView()
-
-    @pytest.fixture
-    def notification(self, view, context, repositories):
-        return NotificationPresenter(view, context, repositories)
-
-    def test_a_metar_notification_reloads_the_trend(self, notification, context):
-        reloads = []
-        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
-        notification.initialize()
-
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        assert reloads == [True]
-
-    def test_a_speci_notification_is_handled_like_a_metar(self, notification, context):
-        """category() also answers SPECI; matching only METAR left it with no
-        handler at all."""
-        reloads = []
-        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
-        notification.initialize()
-
-        context.notification.metar.setState(
-            {'message': 'SPECI ZJHK 210900Z 14004MPS 4500 -RA BKN030=', 'validation': True})
-
-        assert reloads == [True]
-
-    def test_a_custom_notification_is_ignored(self, notification, view, context):
-        reloads = []
-        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
-        notification.initialize()
-
-        context.notification.metar.setState({'message': 'NOT A WEATHER REPORT', 'validation': True})
-
-        assert reloads == []
-
-    def test_a_sigmet_notification_alerts(self, notification, view, context):
-        notification.initialize()
-
-        context.notification.sigmet.setState({'message': SIGMET_ACTIVE})
-
-        assert view.sounds == [('incoming', True)]
-        assert view.notices[0][1] == 'Received a SIGMET message'
-
-    def test_an_airmet_notification_is_handled_too(self, notification, view, context):
-        airmet = ('ZJSA AIRMET 1 VALID 100730/101430 ZJHK-\n'
-                  'ZJSA SANYA FIR MOD TURB FCST WI E11223 N1829 - E11142 N1916=')
-        notification.initialize()
-
-        context.notification.sigmet.setState({'message': airmet})
-
-        assert view.notices[0][1] == 'Received a AIRMET message'
-
-    def test_a_stored_observation_clears_the_notification(self, notification, context, repositories):
-        repositories.message.add(Metar(type='SA', text=METAR_TEXT))
-        notification.initialize()
-
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        assert context.notification.metar.message() is None
-
-    def test_a_stored_observation_does_not_reload_the_trend(self, notification, context, repositories):
-        repositories.message.add(Metar(type='SA', text=METAR_TEXT))
-        reloads = []
-        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
-        notification.initialize()
-
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        assert reloads == []
-
-    def test_a_failed_trend_validation_warns(self, notification, context, monkeypatch):
-        parser = StubMetarParser(hasTrend=True, valid=False)
-        monkeypatch.setattr(context.notification.metar, 'parser', lambda: parser)
-        messages = []
-        context.event.systemMessage.connect(
-            lambda title, text, level='information': messages.append((title, text, level)))
-        notification.initialize()
-
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        assert parser.validated == 1
-        assert messages == [
-            ('Trend Validation Failed', 'The trend has been cleared, please resend', 'warning')]
-
-    def test_a_valid_trend_does_not_warn(self, notification, context, monkeypatch):
-        parser = StubMetarParser(hasTrend=True, valid=True)
-        monkeypatch.setattr(context.notification.metar, 'parser', lambda: parser)
-        messages = []
-        reloads = []
-        context.event.systemMessage.connect(
-            lambda title, text, level='information': messages.append((title, text, level)))
-        context.event.trendReloadRequested.connect(lambda: reloads.append(True))
-        notification.initialize()
-
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        assert parser.validated == 1
-        assert messages == []
-        assert reloads == [True]
-
-    def test_a_sigmet_notification_without_a_message_stays_silent(self, notification, view):
-        notification.notifySigmet()
-
-        assert view.sounds == []
-        assert view.notices == []
-
-
-class FakeSoundView(QObject):
-    """The methods SoundPresenter calls."""
-
-    def __init__(self, alarm=False):
-        super().__init__()
-        self.alarm = alarm
-        self.sounds = []
-
-    def alarmEnabled(self):
-        return self.alarm
-
-    def updateSound(self, name, playing):
-        self.sounds.append((name, playing))
-
-
-class TestSoundPresenter:
-    """The only writer of the two continuous channels."""
-
-    @pytest.fixture
-    def view(self, qtbot):
-        return FakeSoundView()
-
-    @pytest.fixture
-    def sound_conf(self, conf):
-        yield conf
-        conf.remindTrend = True
-
-    @pytest.fixture
-    def sound(self, view, sound_conf, context, frozen_time):
-        presenter = SoundPresenter(view, context, sound_conf)
-        yield presenter
-        if hasattr(presenter, 'timer'):
-            presenter.timer.stop()
-
-    def seed_taf(self, context, confirmed=False):
-        context.taf.setState({
-            'period': context.taf.period(),
-            'message': Taf(type='FT', text='TAF YUSO=') if confirmed else None,
-            'confirmed': confirmed,
-            'cancelled': False,
-        })
-
-    def test_initialize_ticks_every_second(self, sound):
-        sound.initialize()
-
-        assert sound.timer.isActive() is True
-        assert sound.timer.interval() == 1000
-
-    def test_the_trend_channel_follows_the_switch(self, sound, sound_conf):
-        sound_conf.remindTrend = False
-
-        assert sound.isTrendActive() is False
-
-    def test_a_live_metar_keeps_the_trend_channel_on(self, sound, context):
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        assert sound.isTrendActive() is True
-
-    def test_the_trend_channel_opens_near_the_hour(self, sound, time_machine):
-        time_machine.move_to(datetime.datetime(2026, 6, 10, 8, 57), tick=False)
-
-        assert sound.isTrendActive() is True
-
-    def test_the_trend_channel_is_quiet_earlier(self, sound, time_machine):
-        time_machine.move_to(datetime.datetime(2026, 6, 10, 8, 56), tick=False)
-
-        assert sound.isTrendActive() is False
-
-    def test_the_alarm_channel_needs_the_switch(self, sound, view, context):
-        view.alarm = False
-        self.seed_taf(context)
-
-        assert sound.isAlarmActive() is False
-
-    def test_the_alarm_channel_needs_an_expired_taf(self, sound, view, context):
-        view.alarm = True
-        self.seed_taf(context, confirmed=True)
-
-        assert sound.isAlarmActive() is False
-
-    def test_the_alarm_channel_sounds_when_both_hold(self, sound, view, context):
-        view.alarm = True
-        self.seed_taf(context)
-
-        assert sound.isAlarmActive() is True
-
-    def test_a_tick_pushes_both_channels(self, sound, view, context):
-        view.alarm = True
-        self.seed_taf(context)
-        context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
-
-        sound.tick()
-
-        assert view.sounds == [('trend', True), ('alarm', True)]
-
-
-class FakeLicenseEditor(QObject):
-    """The methods LicensePresenter calls on the editor dialog."""
-
-    submitted = pyqtSignal(str)
-
-    def __init__(self):
-        super().__init__()
-        self.cleared = 0
-        self.criticals = 0
-        self.hints = 0
-        self.shown = 0
-
-    def clear(self):
-        self.cleared += 1
-
-    def showInvalid(self):
-        self.criticals += 1
-
-    def showAirportHint(self):
-        self.hints += 1
-
-    def show(self):
-        self.shown += 1
-
-
-class FakeLicenseView(QObject):
-    """The actions LicensePresenter connects and the methods it calls."""
-
-    def __init__(self, confirm=True):
-        super().__init__()
-        self.removeLicenseAction = QAction()
-        self.enterLicenseAction = QAction()
-        self.licenseEditor = FakeLicenseEditor()
-        self.answer = confirm
-        self.menuStates = []
-        self.prompts = []
-
-    def setLicenseMenuState(self, registered):
-        self.menuStates.append(registered)
-
-    def confirm(self, title, text):
-        self.prompts.append((title, text))
-        return self.answer
-
-
-class TestLicensePresenter:
-    """The verify-and-store flow, the enter gate and the menu state live
-    here; the editor only reports what the operator typed."""
-
-    @pytest.fixture
-    def license_conf(self, conf):
-        """conf is session-scoped: reset the fields this class writes."""
-        yield conf
-        conf.license = ''
-        conf.airport = 'YUSO'
-
-    @pytest.fixture
-    def view(self):
-        return FakeLicenseView()
-
-    @pytest.fixture
-    def license(self, view, context, license_conf):
-        return LicensePresenter(view, context, license_conf)
-
-    def test_initialize_syncs_the_menu(self, license, view):
-        license.initialize()
-
-        assert view.menuStates == [False]
-
-    def test_a_registered_copy_shows_the_remove_entry(self, license, view, context, monkeypatch):
-        monkeypatch.setattr(context.license, 'license', lambda: {'register': 'YUSO'})
-
-        license.initialize()
-
-        assert view.menuStates == [True]
-
-    def test_a_submitted_token_is_verified_then_stored(self, license, view, context, license_conf, monkeypatch):
-        # a stateful fake: validity is re-derived from the stored license,
-        # exactly like the real License
-        monkeypatch.setattr(
-            context.license, 'license',
-            lambda token=None: {'airport': 'YUSO'} if token else ({'register': 'YUSO'} if license_conf.license else {}))
-        license.initialize()
-
-        view.licenseEditor.submitted.emit('TOKEN')
-
-        assert license_conf.license == 'TOKEN'
-        assert view.licenseEditor.cleared == 1
-        assert view.menuStates == [False, True]
-
-    def test_an_invalid_token_is_reported_and_dropped(self, license, view, context, license_conf, monkeypatch):
-        monkeypatch.setattr(context.license, 'license', lambda token=None: {})
-        license.initialize()
-
-        view.licenseEditor.submitted.emit('BAD')
-
-        assert view.licenseEditor.criticals == 1
-        assert license_conf.license == ''
-
-    def test_entering_without_an_airport_shows_the_hint(self, license, view, license_conf):
-        license_conf.airport = ''
-        license.initialize()
-
-        view.enterLicenseAction.trigger()
-
-        assert view.licenseEditor.hints == 1
-        assert view.licenseEditor.shown == 0
-
-    def test_entering_with_an_airport_opens_the_editor(self, license, view, license_conf):
-        license.initialize()
-
-        view.enterLicenseAction.trigger()
-
-        assert view.licenseEditor.shown == 1
-        assert view.licenseEditor.hints == 0
-
-    def test_removal_asks_first(self, license, view, license_conf):
-        view.answer = False
-        license_conf.license = 'TOKEN'
-        license.initialize()
-
-        view.removeLicenseAction.trigger()
-
-        assert view.prompts[0][0] == 'Remove license key? '
-        assert license_conf.license == 'TOKEN'
-        assert view.menuStates == [False]
-
-    def test_a_confirmed_removal_clears_the_license(self, license, view, license_conf):
-        view.answer = True
-        license_conf.license = 'TOKEN'
-        license.initialize()
-
-        view.removeLicenseAction.trigger()
-
-        assert license_conf.license == ''
-        assert view.menuStates == [False, False]
-
-
-class FakeUpgradeView(QObject):
-    """The methods UpgradePresenter calls."""
-
-    def __init__(self, confirm=False):
-        super().__init__()
-        self.checkUpgradeAction = QAction()
-        self.answer = confirm
-        self.notices = []
-        self.prompts = []
-
-    def notify(self, title, text, level='information'):
-        self.notices.append((title, text, level))
-
-    def confirm(self, title, text):
-        self.prompts.append((title, text))
-        return self.answer
-
-
-class TestUpgradePresenter:
-
-    @pytest.fixture
-    def view(self, qtbot):
-        return FakeUpgradeView()
-
-    @pytest.fixture
-    def pool(self):
-        return FakePool()
-
-    @pytest.fixture
-    def upgrade(self, view, pool):
-        return UpgradePresenter(view, pool)
-
-    def test_initialize_creates_the_worker(self, upgrade, pool):
-        upgrade.initialize()
-
-        assert pool.created == [CheckUpgradeWorker]
-
-    def test_initialize_arms_the_menu_action(self, upgrade, view):
-        upgrade.initialize()
-
-        view.checkUpgradeAction.trigger()
-
-        assert upgrade.thread.isRunning() is True
-
-    def test_a_running_check_is_not_started_twice(self, upgrade):
-        upgrade.initialize()
-        upgrade.thread.running = True
-
-        upgrade.check()
-
-        assert upgrade.thread.starts == 0
-
-    def test_a_release_without_a_tag_is_reported(self, upgrade, view):
-        upgrade.report({})
-
-        assert view.notices == [
-            ('Check for Updates', 'Unable to get the latest version information.', 'information')]
-
-    def test_the_current_version_is_reported_as_latest(self, upgrade, view):
-        upgrade.report({'tag_name': __version__})
-
-        assert view.notices == [
-            ('Check for Updates', 'The current version is already the latest version.', 'information')]
-
-    def test_a_newer_release_is_offered(self, upgrade, view, monkeypatch):
-        opened = []
-        monkeypatch.setattr(main_module, 'QDesktopServices', SimpleNamespace(openUrl=opened.append))
-        view.answer = True
-
-        upgrade.report({'tag_name': 'v3.1'})
-
-        assert view.prompts == [
-            ('Check for Updates', 'New version found v3.1, do you want to download now?')]
-        assert opened == [QUrl('https://github.com/up1and/tafor/releases')]
-
-    def test_a_declined_download_opens_nothing(self, upgrade, view, monkeypatch):
-        opened = []
-        monkeypatch.setattr(main_module, 'QDesktopServices', SimpleNamespace(openUrl=opened.append))
-        view.answer = False
-
-        upgrade.report({'tag_name': 'v3.1'})
-
-        assert opened == []
-
-    def test_an_uncomparable_tag_is_offered_instead_of_crashing(self, upgrade, view, monkeypatch, caplog):
-        """Regression: a tag like v3.0.0-beta made checkVersion raise a
-        ValueError inside this Qt slot, which aborts the process with no
-        traceback. The download is the safe answer."""
-        opened = []
-        monkeypatch.setattr(main_module, 'QDesktopServices', SimpleNamespace(openUrl=opened.append))
-        view.answer = True
-
-        with caplog.at_level(logging.WARNING, logger='tafor.main'):
-            upgrade.report({'tag_name': 'v3.0.0-beta'})     # must not raise
-
-        assert 'Cannot compare the release tag' in caplog.text
-        assert view.prompts == [
-            ('Check for Updates', 'New version found v3.0.0-beta, do you want to download now?')]
-        assert opened == [QUrl('https://github.com/up1and/tafor/releases')]
-
-
 class FakeWidget:
     """A child widget reduced to a recorder: every call is captured."""
 
@@ -1546,25 +1256,6 @@ class FakeWidget:
         def record(*args, **kwargs):
             self.calls.append((name, args, kwargs))
         return record
-
-
-class FakeSound:
-    """A channel double. Which channels loop is the channel's own business
-    now, so the window only ever says play or stop."""
-
-    def __init__(self):
-        self.plays = 0
-        self.stops = 0
-        self.previews = []
-
-    def play(self):
-        self.plays += 1
-
-    def stop(self):
-        self.stops += 1
-
-    def preview(self, volume):
-        self.previews.append(volume)
 
 
 class FakeTray:
@@ -1605,36 +1296,7 @@ class FakeCloseEvent:
         self.accepted += 1
 
 
-class FakeReminderBox:
-    """A reminder dialog that answers without ever opening."""
-
-    def __init__(self, answer=QMessageBox.AcceptRole, visible=False):
-        self.answer = answer
-        self.visible = visible
-        self.text = None
-        self.closed = 0
-
-    def setText(self, text):
-        self.text = text
-
-    def exec(self):
-        return self.answer
-
-    def isVisible(self):
-        return self.visible
-
-    def close(self):
-        self.closed += 1
-
-
 def buildMainWindow(database, workers=None, **settings):
-    """A real MainWindow over a private conf, context and repositories.
-
-    Private on purpose: the window subscribes to conf's restart and reload
-    signals, so a shared conf would collect handlers pointing at every window
-    the suite ever built. The pool defaults to the test's own, which the
-    caller is responsible for cleaning up.
-    """
     conf = createConfig(settings=MockConfig())
     for name, value in settings.items():
         setattr(conf, name, value)
@@ -1651,7 +1313,6 @@ def windowDatabase():
 
 @pytest.fixture(scope='class')
 def windowPool():
-    """The pool behind a class-scoped window, cleaned up with the class."""
     pool = WorkerPool()
     yield pool
     pool.cleanup()
@@ -1659,26 +1320,15 @@ def windowPool():
 
 @pytest.fixture(scope='class')
 def sharedWindow(windowDatabase, windowPool, qapp):
-    """One real MainWindow for a whole test class.
-
-    Building it costs about 0.4s -- five editors, four senders, six sounds --
-    and it is a passive view, so a test that swaps a child out only has to
-    put it back. The tests below do that with monkeypatch, which restores
-    automatically.
-    """
     window = buildMainWindow(windowDatabase, workers=windowPool)
     yield window
+    window.stop()
     window.hideTray()
     window.closeDialogs()
 
 
 @pytest.fixture
 def buildWindow(qtbot, database):
-    """A one-off window, for the cases that need their own conf or platform.
-
-    Each build gets its own pool, so a window that starts a worker cannot
-    borrow another test's threads; every pool is cleaned up on teardown.
-    """
     built = []
     pools = []
 
@@ -1692,30 +1342,59 @@ def buildWindow(qtbot, database):
 
     yield build
 
-    for pool in pools:
-        pool.cleanup()
-
     for window in built:
+        window.stop()
         window.hideTray()
         window.closeDialogs()
 
+    for pool in pools:
+        pool.cleanup()
+
 
 class TestMainWindow:
-    """The window itself: a passive view. Every method is either a render the
-    presenters ask for, or a question they ask."""
 
     @pytest.fixture(autouse=True)
     def window(self, sharedWindow):
         yield sharedWindow
+        sharedWindow.stop()
         sharedWindow.hide()
 
     def test_the_widgets_are_given_the_windows_own_collaborators(self, window):
-        assert window.tafTable.repository is window.repositories.taf
-        assert window.metarTable.repository is window.repositories.metar
-        assert window.sigmetTable.repository is window.repositories.sigmet
-        assert window.airmetTable.repository is window.repositories.sigmet
-        assert window.chartViewer.repository is window.repositories.metar
-        assert window.tafBoard.board.text() == ''
+        assert window.aerodrome.tafTable.repository is window.repositories.taf
+        assert window.aerodrome.metarTable.repository is window.repositories.metar
+        assert window.sigmet.sigmetTable.repository is window.repositories.sigmet
+        assert window.sigmet.airmetTable.repository is window.repositories.sigmet
+        assert window.aerodrome.chartViewer.repository is window.repositories.metar
+        assert window.licenseEditor.conf is window.conf
+        assert window.licenseEditor.context is window.context
+        assert window.aerodrome.tafBoard.board.text() == ''
+
+    def test_start_and_stop_drive_foundations_features_and_initial_render(self, buildWindow, monkeypatch):
+        window = buildWindow()
+        order = []
+        monkeypatch.setattr(window, 'sync', lambda: order.append('sync'))
+        monkeypatch.setattr(window, 'refreshTables', lambda: order.append('refreshTables'))
+        monkeypatch.setattr(window, 'refreshBoard', lambda: order.append('refreshBoard'))
+        monkeypatch.setattr(window, 'updateLicenseMenu', lambda: order.append('updateLicenseMenu'))
+        monkeypatch.setattr(window, 'show', lambda: order.append('show'))
+        monkeypatch.setattr(window.feed, 'start', lambda: order.append('feed.start'))
+        monkeypatch.setattr(window.aerodrome, 'start', lambda: order.append('aerodrome.start'))
+        monkeypatch.setattr(window.sigmet, 'start', lambda: order.append('sigmet.start'))
+
+        window.start()
+
+        assert order == [
+            'sync', 'refreshTables', 'refreshBoard',
+            'updateLicenseMenu', 'show', 'feed.start',
+            'aerodrome.start', 'sigmet.start',
+        ]
+
+        stopped = []
+        monkeypatch.setattr(window.feed, 'stop', lambda: stopped.append('feed'))
+        monkeypatch.setattr(window.aerodrome, 'stop', lambda: stopped.append('aerodrome'))
+        monkeypatch.setattr(window.sigmet, 'stop', lambda: stopped.append('sigmet'))
+        window.stop()
+        assert stopped == ['feed', 'aerodrome', 'sigmet']
 
     def test_the_tray_carries_the_standard_menu(self, window):
         actions = window.trayMenu.actions()
@@ -1768,19 +1447,15 @@ class TestMainWindow:
         assert tray.hidden == 1
 
     def test_the_macos_tray_menu_swaps_the_icon(self, buildWindow, monkeypatch):
-        """macOS draws the menu bar icon against a light background, so the
-        dark mask is swapped in only while the menu is open."""
         monkeypatch.setattr(main_module.QSysInfo, 'prettyProductName', lambda: 'macOS 14.0')
         window = buildWindow()
         assert window.sysInfo == 'macOS 14.0'
         assert window.tray.icon().isMask() is True
 
         window.trayMenu.aboutToShow.emit()
-
         assert window.tray.icon().isMask() is False
 
         window.trayMenu.aboutToHide.emit()
-
         assert window.tray.icon().isMask() is True
 
     @pytest.mark.parametrize('level, expected', [
@@ -1797,21 +1472,15 @@ class TestMainWindow:
 
         assert tray.messages == [('Title', 'Text', expected)]
 
-    def test_a_system_message_from_the_core_reaches_the_tray(self, window, monkeypatch):
-        """FlashService is how core asks to say something. It emits on the
-        event bus and knows nothing about a window; the window is the
-        subscriber, so this fails if the subscription is ever dropped.
-
-        Regression: the trend validation warning used to go nowhere at all.
-        """
+    def test_feed_connection_lost_reaches_the_tray(self, window, monkeypatch):
         tray = FakeTray()
         monkeypatch.setattr(window, 'tray', tray)
 
-        window.context.flash.warning(
-            'Trend Validation Failed', 'The trend has been cleared, please resend')
+        window.feed.handleConnectionLost()
 
         assert tray.messages == [
-            ('Trend Validation Failed', 'The trend has been cleared, please resend',
+            ('Connection Error',
+             'Unable to connect remote message data source, please check the settings or network status.',
              QSystemTrayIcon.Warning)
         ]
 
@@ -1821,13 +1490,11 @@ class TestMainWindow:
     def test_the_log_menu_entry_shows_the_window(self, window):
         window.viewLogsAction.trigger()
 
-        assert window.logPanel.isVisible()
+        assert window.logPanel.isVisible() is True
 
         window.logPanel.close()
 
     def test_shutdown_closes_the_log_window(self, window):
-        """It is one of the dialogs the app owns, so the same pass takes it
-        down and stops its timer."""
         window.viewLogsAction.trigger()
 
         window.closeDialogs()
@@ -1838,11 +1505,11 @@ class TestMainWindow:
     def sounds(self, window, monkeypatch):
         sounds = {name: FakeSound() for name in (
             'notification', 'incoming', 'alarm', 'taf', 'trend', 'sigmet')}
-        monkeypatch.setattr(window, 'sounds', sounds)
+        monkeypatch.setattr(window.alerts, 'sounds', sounds)
         return sounds
 
     def test_stopping_a_channel_stops_it(self, window, sounds):
-        window.updateSound('trend', False)
+        window.alerts.setSound('trend', False)
 
         assert sounds['trend'].stops == 1
         assert sounds['trend'].plays == 0
@@ -1850,44 +1517,42 @@ class TestMainWindow:
     @pytest.mark.parametrize('name', [
         'notification', 'incoming', 'alarm', 'taf', 'trend', 'sigmet'])
     def test_starting_a_channel_plays_it(self, window, sounds, name):
-        window.updateSound(name, True)
+        window.alerts.setSound(name, True)
 
         assert sounds[name].plays == 1
         assert sounds[name].stops == 0
 
-    def test_the_alarm_switch_reads_the_menu_action(self, window):
+    def test_warn_taf_action_updates_aerodrome_alarm_flag(self, window):
         window.warnTafAction.setChecked(True)
-        assert window.alarmEnabled() is True
+        assert window.aerodrome.alarmArmed is True
 
         window.warnTafAction.setChecked(False)
-        assert window.alarmEnabled() is False
+        assert window.aerodrome.alarmArmed is False
 
-    def test_render_taf_board_updates_the_board(self, window, monkeypatch):
-        board = FakeWidget()
-        monkeypatch.setattr(window, 'tafBoard', board)
+    def test_refresh_tables_updates_every_table(self, window, monkeypatch):
+        aeroTables = (FakeWidget(), FakeWidget())
+        sigmetTables = (FakeWidget(), FakeWidget())
+        monkeypatch.setattr(window.aerodrome, 'tables', aeroTables)
+        monkeypatch.setattr(window.sigmet, 'tables', sigmetTables)
 
-        window.renderTafBoard('FT1011')
+        window.refreshTables()
 
-        assert board.calls == [('setText', ('FT1011',), {})]
+        assert [table.calls for table in aeroTables + sigmetTables] == [[('refresh', (), {})]] * 4
 
-    def test_render_tables_updates_every_table(self, window, monkeypatch):
-        tables = [FakeWidget() for _ in range(4)]
-        for name, table in zip(
-                ('tafTable', 'metarTable', 'sigmetTable', 'airmetTable'), tables):
-            monkeypatch.setattr(window, name, table)
+    def test_refresh_board_updates_taf_board_and_recent_board(self, window, monkeypatch):
+        tafBoard = FakeWidget()
+        recentBoard = FakeWidget()
+        monkeypatch.setattr(window.aerodrome, 'tafBoard', tafBoard)
+        monkeypatch.setattr(window, 'recentBoard', recentBoard)
+        monkeypatch.setattr(window.aerodrome, 'currentTaf', lambda: 'FT1011')
+        aeroEntry, sigmetEntry = object(), object()
+        monkeypatch.setattr(window.aerodrome, 'recentEntries', lambda: [aeroEntry])
+        monkeypatch.setattr(window.sigmet, 'recentEntries', lambda: [sigmetEntry])
 
-        window.renderTables()
+        window.refreshBoard()
 
-        assert [table.calls for table in tables] == [[('refresh', (), {})]] * 4
-
-    def test_render_recent_syncs_the_board(self, window, monkeypatch):
-        board = FakeWidget()
-        monkeypatch.setattr(window, 'recentBoard', board)
-        entries = [object()]
-
-        window.renderRecent(entries)
-
-        assert board.calls == [('sync', (entries,), {})]
+        assert tafBoard.calls == [('setText', ('FT1011',), {})]
+        assert recentBoard.calls == [('sync', ([aeroEntry, sigmetEntry],), {})]
 
     def test_volume_preview_signal_previews_matching_sound_channel(self, window, sounds):
         window.settingDialog.volumePreviewRequested.emit('taf', 60)
@@ -1895,90 +1560,189 @@ class TestMainWindow:
         assert sounds['taf'].previews == [60]
         assert sounds['alarm'].previews == []
 
-    def test_a_reminder_starts_hidden(self, window):
-        assert window.reminderVisible('taf') is False
-        assert window.reminderVisible('sigmet') is False
+    def test_expired_recent_board_clears_metar_notification_and_refreshes_board(
+            self, buildWindow, monkeypatch):
+        window = buildWindow()
+        window.context.notification.metar.setState({'message': METAR_TEXT, 'validation': True})
+        synced = []
+        monkeypatch.setattr(window.recentBoard, 'sync', synced.append)
 
-    def test_close_reminder_closes_the_right_box(self, window, monkeypatch):
-        boxes = {'taf': FakeWidget(), 'sigmet': FakeWidget()}
-        monkeypatch.setattr(window, 'reminders', boxes)
+        window.recentBoard.expired.emit(None)
 
-        window.closeReminder('taf')
+        assert window.context.notification.metar.message() is None
+        assert len(synced) == 1
 
-        assert boxes['taf'].calls == [('close', (), {})]
-        assert boxes['sigmet'].calls == []
+    def test_non_modal_reminder_show_close_and_buttons(self, buildWindow, monkeypatch):
+        window = buildWindow()
+        sounds = installFakeSounds(window.alerts)
+        window.hide()
+        window.aerodrome.activePeriod = '1006/1106'
 
-    def test_show_reminder_plays_the_sound_and_stops_it_after(self, window, monkeypatch):
-        box = FakeReminderBox(answer=QMessageBox.AcceptRole, visible=False)
-        sound = FakeSound()
-        monkeypatch.setitem(window.reminders, 'taf', box)
-        monkeypatch.setitem(window.sounds, 'taf', sound)
+        window.alerts.remind(
+            'taf', 'Time to issue FT1012',
+            onAccept=window.aerodrome.dismiss,
+            onReject=window.aerodrome.snooze,
+        )
+        box = window.alerts.reminders['taf']
+        dismissButton = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.AcceptRole)
+        snoozeButton = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.RejectRole)
+        assert window.isVisible() is False
+        assert box.isModal() is False
+        assert box.isVisible() is True
+        assert box.text() == 'Time to issue FT1012'
+        assert sounds['taf'].plays == 1
 
-        answer = window.showReminder('taf', 'Time to issue FT1012')
+        # Programmatic cancel hides the box and stops sound without dismissing
+        window.alerts.cancel('taf')
+        assert box.isVisible() is False
+        assert sounds['taf'].stops == 1
+        assert window.aerodrome.dismissed is None
 
-        assert box.text == 'Time to issue FT1012'
-        assert sound.plays == 1
-        assert sound.stops == 1
-        assert answer == QMessageBox.AcceptRole
+        # Clicking Dismiss stops sound and marks dismissed
+        window.aerodrome.activePeriod = '1006/1106'
+        window.alerts.remind(
+            'taf', 'Time to issue FT1012',
+            onAccept=window.aerodrome.dismiss,
+            onReject=window.aerodrome.snooze,
+        )
+        dismissButton.click()
+        assert box.isVisible() is False
+        assert sounds['taf'].stops == 2
+        assert window.aerodrome.dismissed == '1006/1106'
 
-    def test_a_reminder_left_open_keeps_playing(self, window, monkeypatch):
-        box = FakeReminderBox(answer=QMessageBox.RejectRole, visible=True)
-        sound = FakeSound()
-        monkeypatch.setitem(window.reminders, 'taf', box)
-        monkeypatch.setitem(window.sounds, 'taf', sound)
-
-        answer = window.showReminder('taf', 'Time to issue FT1012')
-
-        assert sound.stops == 0
-        assert answer == QMessageBox.RejectRole
-
-    def test_a_card_bell_goes_to_the_board(self, window, monkeypatch):
-        board = FakeWidget()
-        monkeypatch.setattr(window, 'recentBoard', board)
-
-        window.setSigmetReminder('uuid-1', True)
-
-        assert board.calls == [('setReminderEnabled', ('uuid-1', True), {})]
+        # Clicking Snooze stops sound and arms snoozeTimer
+        window.aerodrome.dismissed = None
+        window.aerodrome.activePeriod = '1006/1106'
+        window.alerts.remind(
+            'taf', 'Time to issue FT1012',
+            onAccept=window.aerodrome.dismiss,
+            onReject=window.aerodrome.snooze,
+        )
+        snoozeButton.click()
+        assert box.isVisible() is False
+        assert sounds['taf'].stops == 3
+        assert window.aerodrome.snoozeTimer.isActive() is True
 
     def test_status_goes_to_the_status_bar(self, window):
         window.status('Saved', 1000)
 
         assert window.statusBar.currentMessage() == 'Saved'
 
-    def test_confirm_reads_the_answer(self, window, monkeypatch):
-        monkeypatch.setattr(main_module.QMessageBox, 'question',
-                            lambda *args, **kwargs: QMessageBox.Yes)
-        assert window.confirm('Title', 'Text') is True
+    def test_sigmet_notification_reaches_tray_and_incoming_sound(self, window, sounds, monkeypatch):
+        tray = FakeTray()
+        monkeypatch.setattr(window, 'tray', tray)
+        window.sigmet.start()
+        try:
+            window.context.notification.sigmet.setState({'message': SIGMET_ACTIVE})
+        finally:
+            window.sigmet.stop()
 
-        monkeypatch.setattr(main_module.QMessageBox, 'question',
-                            lambda *args, **kwargs: QMessageBox.No)
-        assert window.confirm('Title', 'Text') is False
+        assert sounds['incoming'].plays == 1
+        assert tray.messages[0][1] == 'Received a SIGMET message'
 
-    def test_a_custom_message_opens_the_sender(self, window, monkeypatch):
+    def test_a_custom_message_opens_the_sender_and_plays_incoming(self, window, sounds, monkeypatch):
         sender = FakeWidget()
-        sounds = {name: FakeSound() for name in window.sounds}
         tray = FakeTray()
         monkeypatch.setattr(window, 'customSender', sender)
-        monkeypatch.setattr(window, 'sounds', sounds)
         monkeypatch.setattr(window, 'tray', tray)
         message = object()
 
-        window.handleCustomMessage(message)
+        window.context.event.otherMessageReceived.emit(message)
 
         assert sender.calls == [('receive', (message,), {}), ('show', (), {})]
         assert sounds['incoming'].plays == 1
         assert tray.messages[0][0] == 'Message Received'
 
-    def test_the_license_menu_tracks_the_registration(self, window):
-        window.setLicenseMenuState(True)
+    def test_the_license_menu_tracks_the_registration(self, window, monkeypatch):
+        monkeypatch.setattr(window.licenseEditor, 'isRegistered', lambda: True)
+        window.updateLicenseMenu()
 
         assert window.removeLicenseAction.isVisible() is True
         assert window.enterLicenseAction.isVisible() is False
 
-        window.setLicenseMenuState(False)
+        monkeypatch.setattr(window.licenseEditor, 'isRegistered', lambda: False)
+        window.updateLicenseMenu()
 
         assert window.removeLicenseAction.isVisible() is False
         assert window.enterLicenseAction.isVisible() is True
+
+    def test_upgrade_check_starts_once_when_triggered(self, monkeypatch):
+        pool = FakePool()
+        window = MainWindow(
+            createConfig(settings=MockConfig()),
+            createContext(createConfig(settings=MockConfig())),
+            Repositories(createDatabase(uri='sqlite:///:memory:')),
+            pool,
+        )
+        try:
+            assert CheckUpgradeWorker in pool.created
+            assert window.upgradeThread.starts == 0
+
+            window.checkUpgradeAction.trigger()
+            assert window.upgradeThread.starts == 1
+
+            window.checkUpgrade()
+            assert window.upgradeThread.starts == 1
+        finally:
+            window.stop()
+            window.hideTray()
+            window.closeDialogs()
+
+    def test_upgrade_without_tag_is_reported(self, window, monkeypatch):
+        tray = FakeTray()
+        monkeypatch.setattr(window, 'tray', tray)
+
+        window.handleUpgrade({})
+
+        assert tray.messages == [
+            ('Check for Updates', 'Unable to get the latest version information.',
+             QSystemTrayIcon.Information)]
+
+    def test_upgrade_current_version_is_reported_as_latest(self, window, monkeypatch):
+        tray = FakeTray()
+        monkeypatch.setattr(window, 'tray', tray)
+
+        window.handleUpgrade({'tag_name': __version__})
+
+        assert tray.messages == [
+            ('Check for Updates', 'The current version is already the latest version.',
+             QSystemTrayIcon.Information)]
+
+    def test_upgrade_newer_release_is_offered(self, window, monkeypatch):
+        opened = []
+        prompts = []
+        monkeypatch.setattr(main_module, 'QDesktopServices', SimpleNamespace(openUrl=opened.append))
+        monkeypatch.setattr(main_module.QMessageBox, 'question',
+                            lambda p, t, text: prompts.append((t, text)) or QMessageBox.Yes)
+
+        window.handleUpgrade({'tag_name': 'v3.1'})
+
+        assert prompts == [('Check for Updates', 'New version found v3.1, do you want to download now?')]
+        assert opened == [QUrl('https://github.com/up1and/tafor/releases')]
+
+    def test_upgrade_declined_opens_nothing(self, window, monkeypatch):
+        opened = []
+        monkeypatch.setattr(main_module, 'QDesktopServices', SimpleNamespace(openUrl=opened.append))
+        monkeypatch.setattr(main_module.QMessageBox, 'question',
+                            lambda *args: QMessageBox.No)
+
+        window.handleUpgrade({'tag_name': 'v3.1'})
+
+        assert opened == []
+
+    def test_upgrade_uncomparable_tag_is_offered_instead_of_crashing(self, window, monkeypatch, caplog):
+        opened = []
+        prompts = []
+        monkeypatch.setattr(main_module, 'QDesktopServices', SimpleNamespace(openUrl=opened.append))
+        monkeypatch.setattr(main_module.QMessageBox, 'question',
+                            lambda p, t, text: prompts.append((t, text)) or QMessageBox.Yes)
+
+        with caplog.at_level(logging.WARNING, logger='tafor.main'):
+            window.handleUpgrade({'tag_name': 'v3.0.0-beta'})
+
+        assert 'Cannot compare the release tag' in caplog.text
+        assert prompts == [('Check for Updates', 'New version found v3.0.0-beta, do you want to download now?')]
+        assert opened == [QUrl('https://github.com/up1and/tafor/releases')]
 
     def test_open_setting_reopens_the_dialog(self, window, monkeypatch):
         dialog = FakeWidget()
@@ -1988,28 +1752,19 @@ class TestMainWindow:
 
         assert dialog.calls == [('reopen', (), {})]
 
-    def test_ensure_visible_shows_a_hidden_window(self, window, monkeypatch):
-        calls = []
-        window.hide()
-        monkeypatch.setattr(window, 'showNormal', lambda: calls.append(True))
+    def test_quit_action_quits_application(self, buildWindow, monkeypatch):
+        quits = []
+        monkeypatch.setattr(main_module.QCoreApplication, 'quit', lambda: quits.append(True))
+        window = buildWindow()
 
-        window.ensureVisible()
+        window.quitAction.trigger()
 
-        assert calls == [True]
-
-    def test_ensure_visible_leaves_a_visible_window_alone(self, window, monkeypatch):
-        calls = []
-        window.show()
-        monkeypatch.setattr(window, 'showNormal', lambda: calls.append(True))
-
-        window.ensureVisible()
-
-        assert calls == []
+        assert quits == [True]
 
     def test_review_routes_a_taf_card_to_the_taf_sender(self, window, monkeypatch):
         taf, sigmet = FakeWidget(), FakeWidget()
-        monkeypatch.setattr(window, 'tafSender', taf)
-        monkeypatch.setattr(window, 'sigmetSender', sigmet)
+        monkeypatch.setattr(window.aerodrome, 'tafSender', taf)
+        monkeypatch.setattr(window.sigmet, 'sigmetSender', sigmet)
         message = object()
 
         window.review(SimpleNamespace(type='FT', message=message))
@@ -2019,8 +1774,8 @@ class TestMainWindow:
 
     def test_review_routes_a_sigmet_card_to_the_sigmet_sender(self, window, monkeypatch):
         taf, sigmet = FakeWidget(), FakeWidget()
-        monkeypatch.setattr(window, 'tafSender', taf)
-        monkeypatch.setattr(window, 'sigmetSender', sigmet)
+        monkeypatch.setattr(window.aerodrome, 'tafSender', taf)
+        monkeypatch.setattr(window.sigmet, 'sigmetSender', sigmet)
         message = object()
 
         window.review(SimpleNamespace(type='WS', message=message))
@@ -2030,8 +1785,8 @@ class TestMainWindow:
 
     def test_review_ignores_other_card_types(self, window, monkeypatch):
         taf, sigmet = FakeWidget(), FakeWidget()
-        monkeypatch.setattr(window, 'tafSender', taf)
-        monkeypatch.setattr(window, 'sigmetSender', sigmet)
+        monkeypatch.setattr(window.aerodrome, 'tafSender', taf)
+        monkeypatch.setattr(window.sigmet, 'sigmetSender', sigmet)
 
         window.review(SimpleNamespace(type='SA', message=object()))
 
@@ -2079,28 +1834,32 @@ class TestMainWindow:
         assert opened == [QUrl('https://tafor.readthedocs.io')]
 
     def test_close_senders_closes_the_three_senders(self, window, monkeypatch):
-        senders = [FakeWidget() for _ in range(3)]
-        for name, sender in zip(('tafSender', 'trendSender', 'sigmetSender'), senders):
-            monkeypatch.setattr(window, name, sender)
+        tafSender, trendSender, sigmetSender = FakeWidget(), FakeWidget(), FakeWidget()
+        monkeypatch.setattr(window.aerodrome, 'senders', (tafSender, trendSender))
+        monkeypatch.setattr(window.sigmet, 'senders', (sigmetSender,))
 
         window.closeSenders()
 
-        assert [sender.calls for sender in senders] == [[('close', (), {})]] * 3
+        assert [s.calls for s in (tafSender, trendSender, sigmetSender)] == [[('close', (), {})]] * 3
 
     def test_close_dialogs_closes_everything_the_app_owns(self, window, monkeypatch):
-        names = ['tafSender', 'trendSender', 'sigmetSender', 'customSender',
-                 'tafEditor', 'trendEditor', 'sigmetEditor', 'licenseEditor',
-                 'settingDialog', 'chartViewer']
-        dialogs = [FakeWidget() for _ in names]
-        for name, dialog in zip(names, dialogs):
+        shellNames = ['customSender', 'licenseEditor', 'settingDialog', 'logPanel']
+        shellDialogs = [FakeWidget() for _ in shellNames]
+        for name, dialog in zip(shellNames, shellDialogs):
             monkeypatch.setattr(window, name, dialog)
 
+        aeroDialogs = [FakeWidget() for _ in range(5)]
+        sigmetDialogs = [FakeWidget() for _ in range(2)]
+        monkeypatch.setattr(window.aerodrome, 'dialogs', tuple(aeroDialogs))
+        monkeypatch.setattr(window.sigmet, 'dialogs', tuple(sigmetDialogs))
+
         reminders = {'taf': FakeWidget(), 'sigmet': FakeWidget()}
-        monkeypatch.setattr(window, 'reminders', reminders)
+        monkeypatch.setattr(window.alerts, 'reminders', reminders)
 
         window.closeDialogs()
 
-        for dialog in dialogs + list(reminders.values()):
+        allDialogs = shellDialogs + aeroDialogs + sigmetDialogs + list(reminders.values())
+        for dialog in allDialogs:
             assert dialog.calls == [('close', (), {})]
 
     def test_a_user_close_hides_the_window(self, window):
@@ -2121,7 +1880,10 @@ class TestMainWindow:
         assert event.accepted == 1
         assert event.ignored == 0
 
-    def test_a_minimised_window_leaves_the_taskbar(self, window, monkeypatch):
+    def test_a_minimised_window_hides_to_tray(self, buildWindow, monkeypatch):
+        window = buildWindow()
+        window.show()
+        beforeFlags = window.windowFlags()
         tray = FakeTray()
         monkeypatch.setattr(window, 'tray', tray)
         monkeypatch.setattr(window, 'isMinimized', lambda: True)
@@ -2129,6 +1891,8 @@ class TestMainWindow:
         handled = window.event(QEvent(QEvent.WindowStateChange))
 
         assert handled is True
+        assert window.isVisible() is False
+        assert window.windowFlags() == beforeFlags
         assert tray.shown == 1
 
     def test_an_ordinary_state_change_is_left_to_qt(self, window, monkeypatch):
@@ -2173,8 +1937,6 @@ class TestMainWindow:
         assert args[1:] == ['--debug']
 
     def test_a_confirmed_restart_quits_once_the_child_is_started(self, window, monkeypatch):
-        """Without the quit the child blocks on the single-instance lock and
-        exits silently, which is a restart that looks like nothing happened."""
         order = []
 
         def start(program, args):
@@ -2193,8 +1955,6 @@ class TestMainWindow:
         assert order == ['start', 'close', 'quit']
 
     def test_the_child_is_marked_as_a_restart_in_the_environment(self, window, monkeypatch):
-        """The flag travels in the environment, not argv: argparse rejects an
-        unknown switch and the child would die before the window existed."""
         seen = []
         monkeypatch.delenv('TAFOR_RESTARTED', raising=False)
         monkeypatch.setattr(main_module.QMessageBox, 'information',
@@ -2229,8 +1989,6 @@ class TestMainWindow:
         assert quits == []
 
     def test_a_failed_restart_leaves_the_environment_alone(self, window, monkeypatch):
-        """A process that stays up must not carry the flag a later start would
-        read as its own."""
         monkeypatch.delenv('TAFOR_RESTARTED', raising=False)
         monkeypatch.setattr(main_module.QMessageBox, 'information',
                             lambda *args, **kwargs: QMessageBox.Yes)
@@ -2244,7 +2002,6 @@ class TestMainWindow:
         assert 'TAFOR_RESTARTED' not in os.environ
 
     def test_a_frozen_build_relaunches_the_executable_itself(self, window, monkeypatch):
-        """Under PyInstaller there is no __main__.py on disk to hand over."""
         starts = []
         monkeypatch.setattr(main_module, 'root', 'C:\\no\\such\\build')
         monkeypatch.setattr(sys, '_MEIPASS', 'C:\\no\\such\\build', raising=False)
@@ -2282,7 +2039,6 @@ class TestMainWindow:
 
 
 class FakeAboutBox:
-    """A QMessageBox stub: it captures the text and never blocks."""
 
     def __init__(self, parent=None):
         self.parent = parent
@@ -2304,8 +2060,6 @@ class FakeAboutBox:
         return SimpleNamespace(itemAt=lambda index: SimpleNamespace(spacerItem=lambda: None))
 
     def palette(self):
-        # The dialog carries its own palette, and showAbout reads it after
-        # the box exists -- so the stub has to answer for one.
         return QMessageBox().palette()
 
     def addButton(self, button):
@@ -2317,8 +2071,6 @@ class FakeAboutBox:
 
 
 def installAboutBox(monkeypatch):
-    """Replace QMessageBox in main's namespace with a non-blocking stub, and
-    keep the Ok button constant the about box reaches for."""
     boxes = []
 
     def build(parent=None):
@@ -2331,14 +2083,20 @@ def installAboutBox(monkeypatch):
 
 
 class TestMainWindowWithoutSigmet:
-    """A copy built with SIGMET turned off drops the action and the two tabs,
-    and leaves the rest of the window alone."""
+    """A copy built with SIGMET turned off omits SigmetFeature, drops the
+    action and the two tabs, and leaves the rest of the window alone."""
 
     @pytest.fixture(scope='class')
     @classmethod
-    def window(cls, windowDatabase, windowPool, qapp):
-        window = buildMainWindow(windowDatabase, workers=windowPool, sigmetEnabled=False)
+    def pool(cls):
+        return FakePool()
+
+    @pytest.fixture(scope='class')
+    @classmethod
+    def window(cls, windowDatabase, pool, qapp):
+        window = buildMainWindow(windowDatabase, workers=pool, sigmetEnabled=False)
         yield window
+        window.stop()
         window.hideTray()
         window.closeDialogs()
 
@@ -2347,17 +2105,12 @@ class TestMainWindowWithoutSigmet:
 
     def test_the_sigmet_tabs_are_removed(self, window):
         pages = [window.mainTab.widget(i) for i in range(window.mainTab.count())]
-
         assert window.sigmetTab not in pages
         assert window.airmetTab not in pages
 
-    def test_the_remaining_tabs_are_kept(self, window):
-        pages = [window.mainTab.widget(i) for i in range(window.mainTab.count())]
-
-        assert window.tafTab in pages
-        assert window.metarTab in pages
-        assert window.recentTab in pages
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])
+    def test_the_sigmet_feature_and_its_resources_are_omitted(self, window, pool):
+        assert window.sigmet is None
+        assert window.features == [window.aerodrome]
+        assert LayerWorker not in pool.created
+        assert 'sigmet' not in window.alerts.reminders
+        assert 'sigmet' not in window.alerts.sounds

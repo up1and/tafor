@@ -981,8 +981,8 @@ class SketchPanel(QWidget):
             self.layerItems.append(self.layerMenu.addSeparator())
 
         if 'mixed' in layers and layers['mixed']:
-            self.opacitySlider.show()
             self.layerMenu.addAction(self.opacitySliderAction)
+            self.opacitySlider.show()
             self.layerItems.append(self.opacitySliderAction)
         else:
             self.opacitySlider.hide()

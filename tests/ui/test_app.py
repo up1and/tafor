@@ -1,8 +1,8 @@
 """Tests for the application entry point.
 
-tafor/ui/app.py is the composition root: it builds the runtime, hands each
-presenter its collaborators and drives one lifecycle. Everything downstream of
-the QApplication -- the window, the presenters, the worker pool, the event loop
+tafor/ui/app.py is the composition root: it builds the runtime, creates the
+main window, and drives one lifecycle (start -> run -> shutdown). Everything
+downstream of the QApplication -- the window, the worker pool, the event loop
 -- is replaced with recording doubles, so the wiring and the ordering are
 asserted directly instead of through a real GUI.
 """
@@ -36,19 +36,6 @@ from tafor.ui.workers import ContextBridge, ThreadManager
 from tests.mocks import MockConfig
 
 
-# The presenters Application builds, in the order it builds them.
-PRESENTERS = [
-    'ReminderPresenter',
-    'MessagePresenter',
-    'NotificationPresenter',
-    'BoardPresenter',
-    'SoundPresenter',
-    'LayerPresenter',
-    'LicensePresenter',
-    'UpgradePresenter',
-]
-
-
 @pytest.fixture
 def conf():
     """A private config: these tests flip rpc/debug and must not leak into the
@@ -56,52 +43,37 @@ def conf():
     return createConfig(settings=MockConfig())
 
 
-class PresenterDouble:
-    """A presenter stand-in: records how it was built and when it was started."""
-
-    def __init__(self, role, args, kwargs, order):
-        self.role = role
-        self.args = args
-        self.kwargs = kwargs
-        self.initialized = 0
-        self.order = order
-
-    def initialize(self):
-        self.initialized += 1
-        self.order.append(self.role)
-
-
 class FakeWindow:
-    """The MainWindow, reduced to the methods Application and the presenters
-    reach for.
+    """The MainWindow, reduced to the lifecycle methods Application calls."""
 
-    notify/status are here because NotificationPresenter and the others
-    report through them.
-    """
-
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, order=None, **kwargs):
         self.args = args
         self.kwargs = kwargs
-        self.shown = 0
+        self.order = order
+        self.started = 0
+        self.stopped = 0
         self.trayHidden = 0
         self.dialogsClosed = 0
-        self.notices = []
-        self.statuses = []
 
-    def show(self):
-        self.shown += 1
+    def start(self):
+        self.started += 1
+        if self.order is not None:
+            self.order.append('window.start')
+
+    def stop(self):
+        self.stopped += 1
+        if self.order is not None:
+            self.order.append('window.stop')
 
     def hideTray(self):
         self.trayHidden += 1
+        if self.order is not None:
+            self.order.append('window.hideTray')
 
     def closeDialogs(self):
         self.dialogsClosed += 1
-
-    def notify(self, title, text, level='information'):
-        self.notices.append((title, text, level))
-
-    def status(self, text, timeout=5000):
-        self.statuses.append((text, timeout))
+        if self.order is not None:
+            self.order.append('window.closeDialogs')
 
 
 class FakeSignal:
@@ -119,9 +91,10 @@ class FakeWorker:
 
     error = ''
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, order=None, *args, **kwargs):
         self.args = args
         self.kwargs = kwargs
+        self.order = order
         self.done = FakeSignal()
         self.stopped = 0
 
@@ -133,10 +106,14 @@ class FakeWorker:
 
     def stop(self, timeout=None):
         self.stopped += 1
+        if self.order is not None:
+            self.order.append('transmission.stop')
 
 
 class FakeThread:
-    def __init__(self):
+    def __init__(self, order=None, label=None):
+        self.order = order
+        self.label = label
         self.started = 0
         self.running = False
 
@@ -146,17 +123,23 @@ class FakeThread:
     def start(self):
         self.started += 1
         self.running = True
+        if self.order is not None and self.label:
+            self.order.append(self.label)
 
 
 class FakePool:
     """A WorkerPool that hands back inert workers and records the request."""
 
-    def __init__(self):
+    def __init__(self, order=None):
+        self.order = order
         self.created = []
         self.cleaned = 0
 
     def create(self, workerClass, *args, **kwargs):
-        worker, thread = FakeWorker(*args, **kwargs), FakeThread()
+        workerId = kwargs.get('workerId')
+        label = f'{workerId}.start' if workerId else None
+        worker = FakeWorker(self.order, *args, **kwargs)
+        thread = FakeThread(self.order, label=label)
         self.created.append(SimpleNamespace(
             workerClass=workerClass, args=args, kwargs=kwargs,
             worker=worker, thread=thread))
@@ -164,6 +147,8 @@ class FakePool:
 
     def cleanup(self):
         self.cleaned += 1
+        if self.order is not None:
+            self.order.append('workers.cleanup')
 
 
 class FakeGuard:
@@ -188,10 +173,18 @@ class FakeQApplication:
 
     def __init__(self, argv):
         self.argv = argv
+        self.quitOnLastWindowClosed = True
+        self.windowIcon = None
         self.font = None
         self.style = None
         self.executed = 0
         FakeQApplication.instances.append(self)
+
+    def setQuitOnLastWindowClosed(self, quit):
+        self.quitOnLastWindowClosed = quit
+
+    def setWindowIcon(self, icon):
+        self.windowIcon = icon
 
     def setFont(self, font):
         self.font = font
@@ -224,25 +217,6 @@ class FakeRunningApplication:
 
     def shutdown(self):
         self.shutdowns += 1
-
-
-def installPresenters(monkeypatch, roles):
-    """Replace every presenter class in app's namespace with a factory that
-    records what it was handed and the order it was initialized in."""
-    byRole = {}
-    order = []
-
-    for role in roles:
-        byRole[role] = []
-
-        def factory(*args, _role=role, _bucket=byRole[role], **kwargs):
-            instance = PresenterDouble(_role, args, kwargs, order)
-            _bucket.append(instance)
-            return instance
-
-        monkeypatch.setattr(app_module, role, factory)
-
-    return SimpleNamespace(byRole=byRole, order=order)
 
 
 class TestCreateRuntime:
@@ -473,21 +447,20 @@ class TestApplication:
     def doubles(self, monkeypatch):
         windows = []
         pools = []
+        order = []
 
         def buildWindow(*args, **kwargs):
-            windows.append(FakeWindow(*args, **kwargs))
+            windows.append(FakeWindow(*args, order=order, **kwargs))
             return windows[-1]
 
         def buildPool(*args, **kwargs):
-            pools.append(FakePool())
+            pools.append(FakePool(order=order))
             return pools[-1]
 
         monkeypatch.setattr(app_module, 'MainWindow', buildWindow)
         monkeypatch.setattr(app_module, 'WorkerPool', buildPool)
-        presenters = installPresenters(monkeypatch, PRESENTERS)
 
-        return SimpleNamespace(windows=windows, pools=pools,
-                               byRole=presenters.byRole, order=presenters.order)
+        return SimpleNamespace(windows=windows, pools=pools, order=order)
 
     @pytest.fixture
     def runtime(self, conf, context, database):
@@ -513,43 +486,26 @@ class TestApplication:
         # so the window has to be handed the same one Application cleans up
         assert application.window.args[3] is application.workers
 
-    def test_one_presenter_per_concern(self, application):
-        assert [p.role for p in application.presenters] == PRESENTERS
+    def test_start_runs_transmission_window_and_rpc_in_order(self, application, runtime, doubles, monkeypatch):
+        runtime.conf.rpc = True
+        monkeypatch.setattr('tafor.core.rpc.create_app', lambda **kwargs: object())
 
-    def test_presenters_get_their_collaborators(self, application, runtime, doubles):
-        window, workers = application.window, application.workers
-
-        assert doubles.byRole['ReminderPresenter'][0].args == (window, runtime.context, runtime.conf)
-        assert doubles.byRole['MessagePresenter'][0].args == (
-            window, runtime.context, runtime.conf, runtime.repositories, workers)
-        assert doubles.byRole['NotificationPresenter'][0].args == (
-            window, runtime.context, runtime.repositories)
-        assert doubles.byRole['BoardPresenter'][0].args == (
-            window, runtime.context, runtime.conf, runtime.repositories)
-        assert doubles.byRole['SoundPresenter'][0].args == (window, runtime.context, runtime.conf)
-        assert doubles.byRole['LayerPresenter'][0].args == (
-            window, runtime.context, runtime.conf, workers, runtime.bridge)
-        assert doubles.byRole['LicensePresenter'][0].args == (
-            window, runtime.context, runtime.conf)
-        assert doubles.byRole['UpgradePresenter'][0].args == (window, workers)
-
-    def test_start_shows_the_window_then_initializes_every_presenter(self, application, doubles):
         application.start()
 
-        assert application.window.shown == 1
-        assert [p.initialized for p in application.presenters] == [1] * len(PRESENTERS)
+        assert application.window.started == 1
+        assert doubles.order == ['transmission.start', 'window.start', 'rpc.start']
 
-    def test_start_initializes_in_the_declared_order(self, application, doubles):
-        application.start()
-
-        assert doubles.order == PRESENTERS
-
-    def test_shutdown_releases_the_two_real_resources(self, application):
+    def test_shutdown_stops_window_before_releasing_resources(self, application, doubles):
         application.shutdown()
 
+        assert application.window.stopped == 1
         assert application.window.trayHidden == 1
         assert application.window.dialogsClosed == 1
         assert application.workers.cleaned == 1
+        assert doubles.order == [
+            'window.stop', 'window.hideTray', 'window.closeDialogs',
+            'transmission.stop', 'workers.cleanup',
+        ]
 
     def test_start_creates_the_transmission_line_first(self, application, runtime):
         request = application.workers.created[0]
@@ -744,6 +700,7 @@ class TestMain:
             'version': '9.9', 'python': '3.11', 'machine': 'x86_64',
             'qt': kw.get('qt'), 'system': 'Windows', 'release': '10', 'revision': 'abc'})
         monkeypatch.setattr(app_module, 'QApplication', FakeQApplication)
+        monkeypatch.setattr(app_module, 'QIcon', lambda path: ('ICON', path))
         monkeypatch.delenv('TAFOR_ARGS', raising=False)
 
         FakeQApplication.instances.clear()
@@ -795,6 +752,8 @@ class TestMain:
 
         app = FakeQApplication.instances[0]
         assert app.argv == ['tafor']
+        assert app.quitOnLastWindowClosed is False
+        assert app.windowIcon == ('ICON', app_module.iconPath('logo.png'))
         assert app.font == 'FONT'
         assert env.calls.highDpi == [env.conf]
         assert env.calls.translations == [app]

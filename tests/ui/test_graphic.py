@@ -6,7 +6,7 @@ rectangular/entire), SketchPanel helpers and background opacity handling.
 
 import pytest
 import shapely.geometry
-from PyQt5.QtCore import QEvent, QPointF, QPoint, QRect, QRectF, QSize, QSizeF, Qt
+from PyQt5.QtCore import QEvent, QObject, QPointF, QPoint, QRect, QRectF, QSize, QSizeF, Qt
 from PyQt5.QtGui import QMouseEvent, QResizeEvent, QWheelEvent
 from PyQt5.QtWidgets import QPushButton
 
@@ -1051,6 +1051,29 @@ class TestLayerSelectMenu:
 
         assert self.action(panel, 'MixedOk').isEnabled() is True
         assert self.action(panel, 'MixedBad').isEnabled() is False
+
+    def test_mixed_layer_rebuild_does_not_show_opacity_slider_as_top_level_window(self, presenter, panel, context):
+        class TopLevelShowSpy(QObject):
+            def __init__(self, target):
+                super().__init__(target)
+                self.shows = []
+
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Show and obj.isWindow():
+                    self.shows.append(obj)
+                return False
+
+        spy = TopLevelShowSpy(panel.opacitySlider)
+        panel.opacitySlider.installEventFilter(spy)
+
+        context.layer.setLayer([
+            {'name': 'SatA', 'overlay': 'standalone', 'proj': 'webmerc', 'image': b'x', 'extent': [100, 10, 130, 30]},
+            {'name': 'MixedA', 'overlay': 'mixed', 'proj': 'webmerc', 'image': b'y', 'extent': [100, 10, 130, 30]},
+        ])
+
+        assert spy.shows == []
+        assert panel.opacitySlider.parent() is panel.layerMenu
+        assert panel.opacitySlider.isHidden() is False
 
 
 class TestLoadCoastlineCache:

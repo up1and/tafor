@@ -533,23 +533,6 @@ class SequenceService:
         self.conf.sequenceDate = utcnow().date().isoformat()
 
 
-class FlashService:
-    """How core asks to say something: it emits on the event bus and does
-    not know a window exists."""
-
-    def __init__(self, event):
-        self.event = event
-
-    def showMessage(self, title, text, level='information'):
-        self.event.systemMessage.emit(title, text, level)
-
-    def info(self, title, text):
-        self.showMessage(title, text)
-
-    def warning(self, title, text):
-        self.showMessage(title, text, 'warning')
-
-
 class AppContext:
 
     def __init__(self, conf):
@@ -577,7 +560,6 @@ class AppContext:
         self.sigmet = SigmetMonitorService(sigmetMonitorState, self.event)
         self.notification = NotificationManager(notificationStates, self.event, conf)
         self.sequence = SequenceService(conf)
-        self.flash = FlashService(self.event)
 
         # Utilities
         self.license = LicenseService(conf)

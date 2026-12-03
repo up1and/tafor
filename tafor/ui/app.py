@@ -1,12 +1,11 @@
 """Application entry point and composition root.
 
 This is the only module that knows how the pieces fit together. It builds the
-runtime, creates the window, hands each presenter the collaborators it needs,
-and drives the app through one lifecycle: initialize() every presenter in
-order, then run.
+runtime, creates the main window, and drives the app through one lifecycle:
+start() and shutdown().
 
 Nothing here holds a business rule, and nothing here reaches into anything.
-The window is a passive view, the presenters own the behaviour, the core owns
+The main window coordinates its controllers and widgets, and the core owns
 the rules.
 """
 
@@ -17,7 +16,7 @@ import sys
 import time
 
 from PyQt5.QtCore import QCoreApplication, QLocale, QT_VERSION_STR, Qt, QTranslator
-from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtGui import QGuiApplication, QIcon
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtWidgets import QApplication, QStyleFactory
 
@@ -26,12 +25,10 @@ from tafor.core import setTranslator
 from tafor.core.models import createDatabase
 from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
-from tafor.core.utils.common import appInfo, installPath
+from tafor.core.utils.common import appInfo, iconPath, installPath
 from tafor.core.utils.log import setupLogging
 from tafor.ui.fonts import uiFont
-from tafor.ui.main import (MainWindow, BoardPresenter, LayerPresenter,
-    LicensePresenter, MessagePresenter, NotificationPresenter,
-    ReminderPresenter, SoundPresenter, UpgradePresenter)
+from tafor.ui.main import MainWindow
 from tafor.ui.workers import (ContextBridge, RpcWorker, TransmissionQueue,
     TransmissionWorker, WorkerPool)
 
@@ -118,13 +115,7 @@ class SingleInstance:
 
 
 class Application:
-    """The running app: one window, one worker pool, a set of presenters.
-
-    One initialize() call per presenter, then the event loop. There is no
-    matching stop() pass: nothing a presenter acquires outlives the process,
-    so shutdown only releases the two things that own real resources -- the
-    windows and the worker threads.
-    """
+    """The running app: one window, one worker pool, one transmission line."""
 
     def __init__(self, runtime, app):
         self.runtime = runtime
@@ -141,29 +132,16 @@ class Application:
         self.window = MainWindow(
             runtime.conf, runtime.context, runtime.repositories, self.workers, self.transmission
         )
-        self.presenters = [
-            ReminderPresenter(self.window, self.runtime.context, self.runtime.conf),
-            MessagePresenter(self.window, self.runtime.context, self.runtime.conf, self.runtime.repositories, self.workers),
-            NotificationPresenter(self.window, self.runtime.context, self.runtime.repositories),
-            BoardPresenter(self.window, self.runtime.context, self.runtime.conf, self.runtime.repositories),
-            SoundPresenter(self.window, self.runtime.context, self.runtime.conf),
-            LayerPresenter(self.window, self.runtime.context, self.runtime.conf, self.workers, self.runtime.bridge),
-            LicensePresenter(self.window, self.runtime.context, self.runtime.conf),
-            UpgradePresenter(self.window, self.workers),
-        ]
 
     def start(self):
         self.transmission.start()
-
-        self.window.show()
-        for presenter in self.presenters:
-            presenter.initialize()
+        self.window.start()
         self.startRpc()
 
     def shutdown(self):
-        """Deliberately small. Timers and subscriptions die with the process,
-        so the only things worth doing by hand are the two that own real
-        resources: the windows and the worker threads."""
+        """Stop timers/subscriptions and release the two real resources:
+        the windows and the worker threads."""
+        self.window.stop()
         self.window.hideTray()
         self.window.closeDialogs()
         # the event loop is already gone: block until the wire goes
@@ -232,6 +210,8 @@ def main(argv=None):
     os.environ['TAFOR_ARGS'] = json.dumps(argv[1:])
 
     app = QApplication(argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(QIcon(iconPath('logo.png')))
     app.setFont(uiFont(pointSize=9))
     installTranslations(app)
     applyStyle(app, runtime.conf)

@@ -497,13 +497,12 @@ class RpcWorker(QObject):
 
 
 class ContextBridge(QObject):
-    """The single door through which background threads update context state.
+    """The single door through which non-Qt background threads (RPC server) update context state.
 
-    Lives on the GUI thread. Workers connect their fetched signals to the
-    update* slots; the RPC server calls the setState/submit entry points,
-    which emit Qt signals queued back to the GUI thread. The real context
-    services only ever run on the GUI thread, except the RPC state read,
-    which reconciles the transmission counters before reporting them.
+    Lives on the GUI thread. The RPC server calls the setState/submit entry
+    points, which emit Qt signals queued back to the GUI thread. The real
+    context services only ever run on the GUI thread, except the RPC state
+    read, which reconciles the transmission counters before reporting them.
 
     Submit payloads must be transient model instances (never bound to a
     session) and stay read-only on the emitting thread; the GUI side
@@ -539,6 +538,3 @@ class ContextBridge(QObject):
 
     def updateOther(self, message):
         self.context.event.otherMessageReceived.emit(message)
-
-    def updateLayer(self, data):
-        self.context.layer.setLayer(data)

@@ -1,7 +1,6 @@
 """The license key dialog.
 
-It is a form, not a panel: the operator types a key, the dialog reports
-whether it was accepted, and the presenter behind it does the verifying.
+It owns the license entry, verification, removal and configuration updates.
 """
 
 from PyQt5.QtCore import QCoreApplication, Qt, pyqtSignal
@@ -17,14 +16,15 @@ from PyQt5.QtWidgets import (
 
 
 class LicenseEditor(QDialog):
-    """A passive dialog: it normalises the typed key and reports it through
-    ``submitted``; the verification and the conf write live in the
-    LicensePresenter."""
+    """Self-contained license key dialog: normalises, verifies, and persists the
+    license key, emitting ``changed`` whenever registration state updates."""
 
-    submitted = pyqtSignal(str)
+    changed = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, conf=None, context=None):
         super().__init__(parent)
+        self.conf = conf
+        self.context = context
         self.setupUi()
 
     def setupUi(self):
@@ -47,10 +47,35 @@ class LicenseEditor(QDialog):
         self.buttonBox.rejected.connect(self.reject)
         layout.addWidget(self.buttonBox)
 
+    def enter(self):
+        if self.conf and not self.conf.airport:
+            self.showAirportHint()
+            return
+        self.show()
+
     def submit(self):
-        license = self.textarea.toPlainText().strip()
-        license = ''.join(license.split())
-        self.submitted.emit(license)
+        token = ''.join(self.textarea.toPlainText().strip().split())
+        if self.context and self.context.license.license(token):
+            if self.conf and self.conf.license != token:
+                self.conf.license = token
+            self.clear()
+            self.accept()
+            self.changed.emit()
+        else:
+            self.showInvalid()
+
+    def remove(self):
+        title = QCoreApplication.translate('MainWindow', 'Remove license key? ')
+        text = QCoreApplication.translate(
+            'MainWindow', 'Remove license key? This will revert tafor to an unregistered state.'
+        )
+        if QMessageBox.question(self.parentWidget() or self, title, text) == QMessageBox.Yes:
+            if self.conf and self.conf.license:
+                self.conf.license = ''
+            self.changed.emit()
+
+    def isRegistered(self):
+        return bool(self.context and self.context.license.license())
 
     def clear(self):
         self.textarea.clear()

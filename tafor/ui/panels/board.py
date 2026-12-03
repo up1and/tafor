@@ -14,13 +14,14 @@ from tafor.ui.map import SigmetBackground
 class ReviewModel:
     """One stored report message shown as a review card (taf/trend/sigmet rows)."""
 
-    def __init__(self, uuid, type, created, message, text, geo=None):
+    def __init__(self, uuid, type, created, message, text, geo=None, reminded=False):
         self.uuid = uuid
         self.type = type
         self.created = created
         self.message = message
         self.text = text
         self.geo = geo
+        self.reminded = reminded
 
 
 class NotificationModel:
@@ -125,7 +126,7 @@ class RecentCard(QWidget, Ui_main_recent.Ui_Recent):
         self.replyButton.setIcon(QIcon(iconPath('reply-arrow.png')))
 
     def toggleReminder(self):
-        # ReminderPresenter expects the stored message with parser()/expired()
+        # SigmetFeature expects the stored message with parser()/expired()
         self.reminderToggled.emit(self.model.message, not self.remind)
 
     def setReminderEnabled(self, enabled):
@@ -150,6 +151,7 @@ class ReviewCard(RecentCard):
         self.updateMarkButton()
 
         if self.model.type in ['WS', 'WC', 'WV', 'WA']:
+            self.remind = self.model.reminded
             self.setReminderEnabled(self.remind)
             self.reminderButton.show()
 
@@ -162,6 +164,7 @@ class ReviewCard(RecentCard):
 
     def refresh(self):
         self.updateMarkButton()
+        self.remind = self.model.reminded
         self.updateReminderButton()
 
     def updateMarkButton(self):

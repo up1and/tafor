@@ -45,6 +45,3 @@ class Event:
         self.trendReloadRequested = Signal()
         self.layerRefreshRequested = Signal()
         self.otherMessageReceived = Signal()  # emits the transient Other instance from the api
-
-        # UI messages
-        self.systemMessage = Signal()       # emits title, text, level
