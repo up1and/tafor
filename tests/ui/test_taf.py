@@ -439,12 +439,19 @@ class TestTafTemperatureGroupsPerSpec:
         assert len(primary.state.temperatures) == 3
         assert all(s is t.state for s, t in zip(primary.state.temperatures, primary.temperatures))
 
-    def test_the_third_group_is_the_switchable_one(self, editor30):
-        third = editor30.primary.temperatures[2]
-        assert third.canSwitch is True
-        assert [t.canSwitch for t in editor30.primary.temperatures] == [False, False, True]
+    def test_the_third_group_is_the_switchable_one(self, editor, editor30):
+        assert [t.switchable for t in editor.primary.temperatures] == [False, False]
+        assert [t.switchButton is not None for t in editor.primary.temperatures] == [False, False]
 
-        third.switchMode()
+        third = editor30.primary.temperatures[2]
+        assert third.switchable is True
+        assert [t.state.switchable for t in editor30.primary.temperatures] == [False, False, True]
+        assert [t.switchButton is not None for t in editor30.primary.temperatures] == [False, False, True]
+
+        editor30.primary.temperatures[0].pipeline.switch()
+        assert editor30.primary.temperatures[0].state.mode == 'max'
+
+        third.switchButton.click()
         assert third.state.mode == 'min'
 
     def test_two_groups_are_not_enough_on_the_30_hour_form(self, editor30):
@@ -1206,16 +1213,62 @@ class TestStage3Pipeline:
 
         # Initially max (20 -> min is 10, third is max=05): switching to min is valid;
         # switching back to max fails TEMP_MAX_LESS_MIN and clears value
-        third.switchMode()
+        third.switchButton.click()
         assert third.state.mode == 'min'
         assert changed == ['min']
         assert third.state.value == '05'
 
-        third.switchMode()
+        third.switchButton.click()
         assert third.state.mode == 'max'
         assert third.state.value == ''
         assert third.temp.text() == ''
         assert changed[-1] == 'max'
+
+    def test_switch_mode_revalidates_and_clears_invalid_sibling(self, editor30, frozen_time):
+        primary = fill_without_temperature(editor30)
+        start, _ = primary.state.durations
+        t1 = (start + datetime.timedelta(hours=1)).strftime('%d%H')
+        t2 = (start + datetime.timedelta(hours=2)).strftime('%d%H')
+        t3 = (start + datetime.timedelta(hours=25)).strftime('%d%H')
+
+        tmax, tmin, third = primary.temperatures
+        for group, value, time in ((tmax, '20', t1), (tmin, '24', t2), (third, '25', t3)):
+            group.temp.setText(value)
+            group.temp.textEdited.emit(value)
+            group.tempTime.setText(time)
+            group.tempTime.textEdited.emit(time)
+
+        third.switchButton.click()
+
+        assert third.state.mode == 'min'
+        assert third.temp.text() == ''
+        assert tmax.temp.text() == ''
+        assert tmin.temp.text() == '24'
+
+    def test_editing_finished_rejects_min_above_lowest_max(self, editor30, frozen_time):
+        primary = fill_without_temperature(editor30)
+        start, _ = primary.state.durations
+        t1 = (start + datetime.timedelta(hours=1)).strftime('%d%H')
+        t2 = (start + datetime.timedelta(hours=2)).strftime('%d%H')
+        t3 = (start + datetime.timedelta(hours=25)).strftime('%d%H')
+
+        tmax, tmin, third = primary.temperatures
+        for group, value, time in ((tmax, '20', t1), (third, '25', t3)):
+            group.temp.setText(value)
+            group.temp.textEdited.emit(value)
+            group.tempTime.setText(time)
+            group.tempTime.textEdited.emit(time)
+
+        tmin.temp.setText('24')
+        tmin.temp.textEdited.emit('24')
+        tmin.temp.editingFinished.emit()
+        tmin.tempTime.setText(t2)
+        tmin.tempTime.textEdited.emit(t2)
+
+        assert tmin.temp.text() == ''
+        assert tmin.state.value == ''
+        assert tmax.temp.text() == '20'
+        assert third.temp.text() == '25'
 
     def test_programmatic_group_checkbox_set_checked_does_not_toggle_draft(self, editor):
         editor.primary.becmg1Checkbox.setChecked(True)

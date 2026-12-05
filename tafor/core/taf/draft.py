@@ -77,6 +77,45 @@ class TrendDraft:
         self.pipeline.sync(source='clear', derive=False, changed=True)
 
 
+class TemperaturePipeline(FormPipeline):
+    """Pipeline for one temperature group that coordinates mode switches and sibling checks."""
+
+    def __init__(self, state, *, draft, index):
+        super().__init__(
+            state,
+            validator=lambda current, scope: validateTemperature(current, draft.primary, scope),
+            scopes=('time', 'value'),
+        )
+        self.draft = draft
+        self.index = index
+
+    def switch(self):
+        """Flip a switchable temperature group's mode and revalidate all temperatures."""
+        if not self.state.switchable:
+            return []
+
+        mode = 'min' if self.state.mode == 'max' else 'max'
+        self.edit({'mode': mode})
+        return self.validate()
+
+    def validate(self, scope=None, *, cascade=True):
+        """Validate this group, then optionally revalidate sibling temperature groups."""
+        if scope is None and self.scopes:
+            messages = []
+            for item in self.scopes:
+                messages.extend(self.validate(item, cascade=False))
+        else:
+            messages = super().validate(scope)
+
+        if cascade:
+            for other in range(len(self.draft.primary.temperatures)):
+                if other != self.index:
+                    messages.extend(
+                        self.draft.pipelines[('temp', other)].validate(scope, cascade=False)
+                    )
+        return messages
+
+
 class TafDraft:
     """What the editor is drafting: which report, which change groups, and the
     states and pipelines behind them.
@@ -123,8 +162,15 @@ class TafDraft:
         )
         tempSchema = TemperatureFieldSchema()
 
-        tempModes = ('max', 'min', 'max') if spec.duration == datetime.timedelta(hours=30) else ('max', 'min')
-        temperatures = [TemperatureState(mode, schema=tempSchema) for mode in tempModes]
+        tempSlots = (
+            (('max', False), ('min', False), ('max', True))
+            if spec.duration == datetime.timedelta(hours=30)
+            else (('max', False), ('min', False))
+        )
+        temperatures = [
+            TemperatureState(mode, switchable=switchable, schema=tempSchema)
+            for mode, switchable in tempSlots
+        ]
 
         self.primary = PrimaryState(
             unit=unit,
@@ -150,11 +196,7 @@ class TafDraft:
                 scopes=segmentScopes,
             ),
             **{
-                ('temp', index): FormPipeline(
-                    temp,
-                    validator=lambda state, scope: validateTemperature(state, self.primary, scope),
-                    scopes=('time', 'value'),
-                )
+                ('temp', index): TemperaturePipeline(temp, draft=self, index=index)
                 for index, temp in enumerate(self.primary.temperatures)
             },
             **{
@@ -267,7 +309,7 @@ class TafDraft:
         messages = []
         messages.extend(self.pipelines['primary'].validate())
         for index in range(len(self.primary.temperatures)):
-            messages.extend(self.pipelines[('temp', index)].validate())
+            messages.extend(self.pipelines[('temp', index)].validate(cascade=False))
 
         selected = self.selectedKeys()
         for key in selected:

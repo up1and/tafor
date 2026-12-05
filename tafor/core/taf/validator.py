@@ -292,27 +292,30 @@ def checkTemperatureTime(tempState, temperatures, durations):
 
 
 def checkTemperature(tempState, temperatures):
-    """The value has to clear the others: a max above the lowest of them, a
-    min below the highest.
-    """
-    valueText = tempState.accepted('value')
-    if not valueText:
+    """Every max temperature must be strictly greater than every min temperature."""
+    text = tempState.accepted('value')
+    if not text:
         return None
 
-    others = [parseTemperature(t.accepted('value')) for t in temperatures
-              if t is not tempState and t.accepted('value')]
-    if not others:
-        return None
-
-    temperature = parseTemperature(valueText)
+    temperature = parseTemperature(text)
     if tempState.mode == 'max':
-        if temperature <= min(others):
+        mins = [
+            parseTemperature(t.accepted('value'))
+            for t in temperatures
+            if t is not tempState and t.mode == 'min' and t.accepted('value')
+        ]
+        if mins and temperature <= max(mins):
             return translate(
                 'Core',
                 'The maximum temperature needs to be greater than the minimum temperature'
             )
     elif tempState.mode == 'min':
-        if max(others) <= temperature:
+        maxs = [
+            parseTemperature(t.accepted('value'))
+            for t in temperatures
+            if t is not tempState and t.mode == 'max' and t.accepted('value')
+        ]
+        if maxs and temperature >= min(maxs):
             return translate(
                 'Core',
                 'The minimum temperature needs to be less than the maximum temperature'

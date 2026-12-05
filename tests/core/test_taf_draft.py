@@ -155,6 +155,7 @@ class TestStateTreeOwnership:
         assert d.primary.icao == 'ZUUU'
         assert d.primary.unit == 'KT'
         assert [t.mode for t in d.primary.temperatures] == ['max', 'min']
+        assert [t.switchable for t in d.primary.temperatures] == [False, False]
         assert sorted(d.groups) == [
             ('BECMG', 1), ('BECMG', 2), ('BECMG', 3),
             ('FM', 1),
@@ -167,6 +168,7 @@ class TestStateTreeOwnership:
         d = TafDraft(SpecFT30, now=lambda: FROZEN)
 
         assert [t.mode for t in d.primary.temperatures] == ['max', 'min', 'max']
+        assert [t.switchable for t in d.primary.temperatures] == [False, False, True]
 
     def test_families_combines_order_and_group_counts(self):
         assert TafDraft.families == {'FM': 1, 'BECMG': 3, 'TEMPO': 3}
@@ -360,3 +362,96 @@ class TestHeadlessPipelineValidation:
         assert d.validate() == []
         assert d.isAcceptable() is True
         assert d.compose().text == 'BECMG AT0930 CAVOK='
+
+
+class TestTemperaturePipeline:
+
+    def test_switch_ignores_non_switchable_groups(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+        d.begin(period='1006/1112')
+
+        assert d.pipelines[('temp', 0)].switch() == []
+        assert d.pipelines[('temp', 1)].switch() == []
+        assert [t.mode for t in d.primary.temperatures] == ['max', 'min', 'max']
+
+    def test_switch_revalidates_siblings_and_clears_invalid_states(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+        d.begin(period='1006/1112')
+        notified = []
+        d.notified.connect(notified.append)
+
+        d.pipelines[('temp', 0)].edit({'value': '20', 'time': '1012'})
+        d.pipelines[('temp', 1)].edit({'value': '24', 'time': '1015'})
+        d.pipelines[('temp', 2)].edit({'value': '25', 'time': '1110'})
+
+        messages = d.pipelines[('temp', 2)].switch()
+
+        assert d.primary.temperatures[2].mode == 'min'
+        assert d.primary.temperatures[2].value == ''
+        assert d.primary.temperatures[0].value == ''
+        assert d.primary.temperatures[1].value == '24'
+        assert len(messages) == 2
+        assert notified == messages
+
+    def test_switch_clears_same_day_same_mode_time_clash(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+        d.begin(period='1006/1112')
+
+        d.pipelines[('temp', 0)].edit({'value': '20', 'time': '1012'})
+        d.pipelines[('temp', 1)].edit({'value': '10', 'time': '1015'})
+        d.pipelines[('temp', 2)].edit({'value': '08', 'time': '1018'})
+
+        messages = d.pipelines[('temp', 2)].switch()
+
+        assert d.primary.temperatures[2].mode == 'min'
+        assert d.primary.temperatures[2].value == '08'
+        assert d.primary.temperatures[2].time == ''
+        assert d.primary.temperatures[0].time == '1012'
+        assert d.primary.temperatures[1].time == '1015'
+        assert messages == ['The time of temperature is not correct']
+
+    def test_validate_rejects_min_above_lowest_max(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+        d.begin(period='1006/1112')
+
+        d.pipelines[('temp', 0)].edit({'value': '20', 'time': '1012'})
+        d.pipelines[('temp', 2)].edit({'value': '25', 'time': '1110'})
+        d.pipelines[('temp', 1)].edit({'value': '24', 'time': '1015'})
+
+        messages = d.pipelines[('temp', 1)].validate('value')
+
+        assert d.primary.temperatures[1].value == ''
+        assert d.primary.temperatures[0].value == '20'
+        assert d.primary.temperatures[2].value == '25'
+        assert messages == ['The minimum temperature needs to be less than the maximum temperature']
+
+    def test_clearing_one_temperature_revalidates_siblings(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+        d.begin(period='1006/1112')
+
+        d.pipelines[('temp', 0)].edit({'value': '20', 'time': '1012'})
+        d.pipelines[('temp', 1)].edit({'value': '24', 'time': '1015'})
+        d.pipelines[('temp', 2)].edit({'value': '', 'time': '1110'})
+
+        messages = d.pipelines[('temp', 2)].validate('value')
+
+        assert d.primary.temperatures[0].value == ''
+        assert d.primary.temperatures[1].value == '24'
+        assert len(messages) == 1
+
+    def test_validate_cascades_between_max_and_min_groups(self):
+        d = TafDraft(SpecFT30, now=lambda: FROZEN)
+        d.begin(period='1006/1112')
+
+        d.pipelines[('temp', 0)].edit({'value': '20', 'time': '1012'})
+        d.pipelines[('temp', 1)].edit({'value': '18', 'time': '1015'})
+        d.pipelines[('temp', 2)].edit({'value': '25', 'time': '1110'})
+        assert d.pipelines[('temp', 1)].validate('value') == []
+
+        d.pipelines[('temp', 1)].edit({'value': '24', 'time': '1015'})
+        messages = d.pipelines[('temp', 0)].validate('value')
+
+        assert d.primary.temperatures[0].value == ''
+        assert d.primary.temperatures[1].value == '24'
+        assert d.primary.temperatures[2].value == '25'
+        assert messages == ['The maximum temperature needs to be greater than the minimum temperature']

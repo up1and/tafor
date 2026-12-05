@@ -8,6 +8,7 @@ class TemperatureState:
     mode: str = 'max'
     value: str = ''
     time: str = ''
+    switchable: bool = False
     schema: object = field(default=None, repr=False, compare=False)
 
     def accepted(self, name):

@@ -209,12 +209,11 @@ class TemperatureGroup(QWidget):
     the primary segment nor the editor.
     """
 
-    def __init__(self, pipeline, canSwitch=False, parent=None):
+    def __init__(self, pipeline, parent=None):
         super().__init__(parent)
         if pipeline is None:
             raise ValueError('pipeline is required')
         self.pipeline = pipeline
-        self.canSwitch = canSwitch
         self.patterns = Pattern()
 
         self.setupUi()
@@ -225,6 +224,10 @@ class TemperatureGroup(QWidget):
     @property
     def state(self):
         return self.pipeline.state
+
+    @property
+    def switchable(self):
+        return bool(self.state.switchable)
 
     def setupUi(self):
         layout = QVBoxLayout()
@@ -237,14 +240,14 @@ class TemperatureGroup(QWidget):
         lineLayout.addWidget(self.tempTime)
 
         self.label = QLabel()
-        self.switchButton = QToolButton()
-        self.switchButton.setAutoRaise(True)
         labelLayout.addWidget(self.label)
-        labelLayout.addWidget(self.switchButton)
+        if self.switchable:
+            self.switchButton = QToolButton()
+            self.switchButton.setAutoRaise(True)
+            labelLayout.addWidget(self.switchButton)
+        else:
+            self.switchButton = None
         self.setLabel()
-
-        if not self.canSwitch:
-            self.switchButton.hide()
 
         layout.addLayout(labelLayout)
         layout.addLayout(lineLayout)
@@ -264,8 +267,8 @@ class TemperatureGroup(QWidget):
     def connectSignals(self):
         self.pipeline.updated.connect(lambda *_: self.populate(self.state))
 
-        if self.canSwitch:
-            self.switchButton.clicked.connect(self.switchMode)
+        if self.switchButton is not None:
+            self.switchButton.clicked.connect(self.pipeline.switch)
 
         for line, field in ((self.temp, 'value'), (self.tempTime, 'time')):
             line.textEdited.connect(lambda text, f=field, w=line: self.editText(f, w, text))
@@ -290,19 +293,14 @@ class TemperatureGroup(QWidget):
 
         if self.label.text() != text:
             self.label.setText(text)
-            self.switchButton.setIcon(QIcon(iconPath('{}.png'.format(icon))))
+            if self.switchButton is not None:
+                self.switchButton.setIcon(QIcon(iconPath('{}.png'.format(icon))))
 
     def validate(self):
         self.pipeline.validate()
 
-    def switchMode(self):
-        mode = 'min' if self.state.mode == 'max' else 'max'
-        self.pipeline.edit({'mode': mode})
-        self.pipeline.validate('value')
-        self.pipeline.validate('time')
-
     def widgets(self):
-        if self.canSwitch:
+        if self.switchButton is not None:
             return [self.switchButton, self.temp, self.tempTime]
 
         return [self.temp, self.tempTime]
@@ -344,16 +342,17 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
 
         # Temperature states live on self.state.temperatures (created by TafDraft);
         # this list is only for layout, tab order and populating/clearing.
-        self.tmax = TemperatureGroup(temperaturePipelines[0], parent=self)
-        self.tmin = TemperatureGroup(temperaturePipelines[1], parent=self)
-        self.temperatureLayout.addWidget(self.tmax)
-        self.temperatureLayout.addWidget(self.tmin)
-        self.temperatures = [self.tmax, self.tmin]
+        self.temperatures = []
+        for tempPipeline in temperaturePipelines:
+            group = TemperatureGroup(tempPipeline, parent=self)
+            self.temperatureLayout.addWidget(group)
+            self.temperatures.append(group)
 
-        if len(temperaturePipelines) > 2:
-            self.temp = TemperatureGroup(temperaturePipelines[2], canSwitch=True, parent=self)
-            self.temperatureLayout.addWidget(self.temp)
-            self.temperatures.append(self.temp)
+        self.tmax = self.temperatures[0]
+        self.tmin = self.temperatures[1]
+
+        if len(self.temperatures) > 2:
+            self.temp = self.temperatures[2]
             self.becmg3Checkbox.setStyleSheet('QCheckBox {margin-top: 4px;}')
             self.tempo3Checkbox.setStyleSheet('QCheckBox {margin-top: 4px;}')
 

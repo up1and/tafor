@@ -374,7 +374,7 @@ class TestCheckTemperatureTime:
 
 
 class TestCheckTemperature:
-    """A max has to stay above the lowest of the others, a min below the highest."""
+    """Every max temperature must be strictly greater than every min temperature."""
 
     def temperature(self, mode='max', value=''):
         state = TemperatureState(mode)
@@ -415,18 +415,24 @@ class TestCheckTemperature:
         target = self.temperature('max', '10')
         assert checkTemperature(target, [target, target]) is None
 
-    def test_the_bound_is_the_lowest_of_several(self):
-        # a max is bounded by the *lowest* of the others, not by the first one
-        target = self.temperature('max', 'M05')
+    def test_max_must_exceed_highest_min(self):
+        target = self.temperature('max', '05')
         assert self.check(target, [self.temperature('min', '10'),
                                    self.temperature('min', 'M02')]) == 'The maximum temperature needs to be greater than the minimum temperature'
+        assert self.check(self.temperature('max', '12'), [self.temperature('min', '10'),
+                                                          self.temperature('min', 'M02')]) is None
 
-    def test_another_max_still_bounds_it(self):
-        # the reference is every other temperature whatever its mode, so a second
-        # TX bounds a TX exactly as a TN does. Worth pinning: it is not obvious
-        # from the wording, and FT30 is the only spec with two TX.
-        target = self.temperature('max', '05')
-        assert self.check(target, [self.temperature('max', '10')]) == 'The maximum temperature needs to be greater than the minimum temperature'
+    def test_min_must_be_below_lowest_max(self):
+        target = self.temperature('min', '24')
+        assert self.check(target, [self.temperature('max', '20'),
+                                   self.temperature('max', '25')]) == 'The minimum temperature needs to be less than the maximum temperature'
+        assert self.check(self.temperature('min', '18'), [self.temperature('max', '20'),
+                                                          self.temperature('max', '25')]) is None
+
+    def test_same_mode_temperatures_do_not_bound_each_other(self):
+        assert self.check(self.temperature('max', '05'), [self.temperature('max', '10')]) is None
+        assert self.check(self.temperature('max', '20'), [self.temperature('max', '20')]) is None
+        assert self.check(self.temperature('min', '10'), [self.temperature('min', '05')]) is None
 
 
 class TestCheckTrendPeriod:
