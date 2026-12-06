@@ -51,7 +51,7 @@ def test_check_version():
             checkVersion(invalid, '3.0')
 
 def test_basic_pagination():
-    p = Pagination(None, 1, 20, 500, [])
+    p = Pagination(1, 20, 500, [])
     assert p.page == 1
     assert not p.hasPrev
     assert p.hasNext

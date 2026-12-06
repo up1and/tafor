@@ -37,8 +37,8 @@ def pageOf(database):
     return run
 
 
-def make(page=1, perPage=10, total=30, items=None, paginate=None):
-    return Pagination(paginate, page=page, perPage=perPage,
+def make(page=1, perPage=10, total=30, items=None):
+    return Pagination(page=page, perPage=perPage,
                       total=total, items=items or [])
 
 
@@ -71,28 +71,6 @@ def test_the_last_page_has_no_next():
     assert pagination.prevNum == 2
     assert not pagination.hasNext
     assert pagination.nextNum is None
-
-
-def test_prev_and_next_delegate_to_the_paginate_callback():
-    calls = []
-
-    def callback(page, perPage):
-        calls.append((page, perPage))
-        return (page, perPage)
-
-    pagination = make(page=2, paginate=callback)
-
-    assert pagination.prev() == (1, 10)
-    assert pagination.next() == (3, 10)
-    assert calls == [(1, 10), (3, 10)]
-
-
-def test_stepping_without_a_callback_is_an_error():
-    with pytest.raises(AssertionError):
-        make(page=2).prev()
-
-    with pytest.raises(AssertionError):
-        make(page=2).next()
 
 
 def test_a_short_first_page_reports_its_own_length_as_the_total(pageOf):

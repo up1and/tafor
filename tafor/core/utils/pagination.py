@@ -3,8 +3,7 @@ import math
 
 class Pagination:
 
-    def __init__(self, paginate, page, perPage, total, items):
-        self.paginate = paginate
+    def __init__(self, page, perPage, total, items):
         self.page = page
         self.perPage = perPage
         self.total = total
@@ -19,11 +18,6 @@ class Pagination:
             pages = int(math.ceil(self.total / float(self.perPage)))
         return pages
 
-    def prev(self):
-        """Returns a :class:`Pagination` object for the previous page."""
-        assert self.paginate is not None, 'a paginate function is required '
-        return self.paginate(self.page - 1, self.perPage)
-
     @property
     def prevNum(self):
         """Number of the previous page."""
@@ -35,11 +29,6 @@ class Pagination:
     def hasPrev(self):
         """True if a previous page exists"""
         return self.page > 1
-
-    def next(self):
-        """Returns a :class:`Pagination` object for the next page."""
-        assert self.paginate is not None, 'a paginate function is required '
-        return self.paginate(self.page + 1, self.perPage)
 
     @property
     def hasNext(self):
@@ -69,7 +58,7 @@ def paginate(queryset, page=None, perPage=None, total=None):
         else:
             total = queryset.order_by(None).count()
 
-    return Pagination(paginate, page, perPage, total, items)
+    return Pagination(page, perPage, total, items)
 
 
 
