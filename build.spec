@@ -99,7 +99,7 @@ REQUIRED_PLUGIN_GROUPS = (
 REQUIRED_PLUGINS = (
     'platforms/qwindows.dll',               # without this nothing renders at all
     'styles/qwindowsvistastyle.dll',        # native widget style
-    'iconengines/qsvgicon.dll',             # icons are PNG through QIcon
+    'iconengines/qsvgicon.dll',             # SVG icons through QIcon
     'printsupport/windowsprintersupport.dll',  # QPrintDialog in the sender
     'mediaservice/qtmedia_audioengine.dll',    # QSoundEffect
     'audio/qtaudio_wasapi.dll',

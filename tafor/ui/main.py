@@ -8,14 +8,16 @@ optional ``SigmetFeature`` encapsulate each domain's widgets, monitors,
 reminders, and recent entries, composed by ``MainWindow``.
 """
 import os
+import re
 import sys
 import json
 import datetime
 import logging
 
-from PyQt5.QtCore import (QCoreApplication, QObject, QEvent, QProcess,
-    QSysInfo, QTimer, Qt, QUrl, pyqtSignal)
-from PyQt5.QtGui import QDesktopServices, QIcon, QPalette
+from PyQt5.QtCore import (QBuffer, QByteArray, QCoreApplication, QIODevice,
+    QObject, QEvent, QProcess, QTimer, Qt, QUrl, pyqtSignal)
+from PyQt5.QtGui import QDesktopServices, QIcon, QImage, QPainter, QPalette, QPixmap
+from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import QMainWindow, QMenu, QMessageBox, QSizePolicy, QSpacerItem, QSystemTrayIcon
 
 from tafor import __version__, root
@@ -49,6 +51,79 @@ def restartArgs():
     except ValueError:
         logger.warning('Ignoring malformed TAFOR_ARGS, %r', raw)
         return []
+
+
+def renderSvg(path, size, dpr=1.0):
+    """Render an SVG at exact physical pixels and return an HTML data URI."""
+    px = max(1, round(size * dpr))
+    image = QImage(px, px, QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    QSvgRenderer(path).render(painter)
+    painter.end()
+
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    image.save(buf, 'PNG')
+    return 'data:image/png;base64,' + bytes(buf.data().toBase64()).decode('ascii')
+
+
+def monoIcon(path, color=None, padding=0, sizes=(16, 20, 22, 24, 32, 40, 44, 48, 64)):
+    """Render one monochrome SVG into an icon, optionally recolored or padded."""
+    with open(path, encoding='utf-8') as handle:
+        data = handle.read()
+
+    if padding:
+        match = re.search(r'viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"', data)
+        minx, miny, width, height = (float(v) for v in match.groups())
+        pad = width * padding / 100
+        box = ' '.join('{:.4g}'.format(v) for v in (
+            minx - pad, miny - pad, width + 2 * pad, height + 2 * pad))
+        data = data.replace(match.group(0), 'viewBox="{}"'.format(box))
+
+    if color:
+        data = re.sub(r'fill="#[0-9a-fA-F]{3,8}"', 'fill="{}"'.format(color), data, count=1)
+
+    renderer = QSvgRenderer(QByteArray(data.encode('utf-8')))
+    icon = QIcon()
+    for size in sizes:
+        image = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        renderer.render(painter)
+        painter.end()
+        icon.addPixmap(QPixmap.fromImage(image))
+    return icon
+
+
+def isWindowsLightTaskbar():
+    """Whether Windows uses a light taskbar theme (dark tray icon needed)."""
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize',
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, 'SystemUsesLightTheme')
+            return value == 1
+    except (ImportError, OSError):
+        return False
+
+
+def trayIcon():
+    """Build the platform-appropriate system tray icon."""
+    if sys.platform == 'darwin':
+        icon = monoIcon(iconPath('logo-mono.svg'), padding=10)
+        icon.setIsMask(True)
+        return icon
+    if sys.platform == 'win32':
+        color = '#000000' if isWindowsLightTaskbar() else '#ffffff'
+        return monoIcon(iconPath('logo-mono.svg'), color)
+    if sys.platform.startswith('linux'):
+        return monoIcon(iconPath('logo-mono.svg'), '#ffffff')
+    return QIcon(iconPath('logo.svg'))
 
 
 class Feature(QObject):
@@ -692,7 +767,6 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.transmission = transmission
         self.setupUi(self)
 
-        self.sysInfo = QSysInfo.prettyProductName()
         self.repositories = repositories
 
         self.alerts = AlertHost(parent=self)
@@ -732,7 +806,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
             feature.stop()
 
     def setupFrame(self):
-        self.setWindowIcon(QIcon(iconPath('logo.png')))
+        self.setWindowIcon(QIcon(iconPath('logo.svg')))
 
         # Give the recent page the same surface as the table pages. A
         # QTableWidget draws QPalette.Base, while a bare QWidget inherits
@@ -771,7 +845,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
 
     def setupTray(self):
         self.tray = QSystemTrayIcon(self)
-        self.setTrayIcon(self.trayStyle())
+        self.tray.setIcon(trayIcon())
         self.tray.show()
 
         self.trayMenu = QMenu(self)
@@ -813,13 +887,6 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.logPanel.raise_()
         self.logPanel.activateWindow()
 
-    def trayStyle(self):
-        if self.sysInfo.startswith(('Windows 10', 'Windows 11', 'Ubuntu')):
-            return 'light'
-        if self.sysInfo.startswith('macOS'):
-            return 'dark'
-        return 'normal'
-
     def connectSignals(self):
         self.enterLicenseAction.triggered.connect(self.licenseEditor.enter)
         self.removeLicenseAction.triggered.connect(self.licenseEditor.remove)
@@ -835,9 +902,6 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
 
         self.tray.activated.connect(self.showNormal)
         self.tray.messageClicked.connect(self.showNormal)
-        if self.sysInfo.startswith('macOS'):
-            self.trayMenu.aboutToShow.connect(lambda: self.setTrayIcon('light'))
-            self.trayMenu.aboutToHide.connect(lambda: self.setTrayIcon('dark'))
 
         self.recentBoard.reviewRequested.connect(self.review)
 
@@ -854,17 +918,6 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.feed.stored.connect(self.handleStored)
         self.feed.ticked.connect(self.handleTick)
         self.feed.notified.connect(self.notify)
-
-    def setTrayIcon(self, style='normal'):
-        files = {
-            'dark': iconPath('logo-dark.png'),
-            'light': iconPath('logo-light.png'),
-            'normal': iconPath('logo.png'),
-        }
-        icon = QIcon(files.get(style, files['normal']))
-        if style == 'dark':
-            icon.setIsMask(True)
-        self.tray.setIcon(icon)
 
     def sync(self):
         changed = False
@@ -991,9 +1044,11 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         muted = palette.color(QPalette.PlaceholderText).name()
         link = palette.color(QPalette.Highlight).name()
 
+        logo = renderSvg(iconPath('logo.svg'), 96, self.devicePixelRatioF())
+
         html = """
         <div style="text-align:center">
-        <img src="{logo}">
+        <img src="{logo}" width="96" height="96">
         <h2 style="margin:5px 0">Tafor</h2>
         <p style="margin:0;color:{muted};font-size:13px">A Terminal Aerodrome Forecast Encoding Software</p>
         <p style="margin:5px 0"><a href="https://github.com/up1and/tafor" style="text-decoration:none;color:{link}">{} {} {}</a></p>
@@ -1001,7 +1056,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         <p style="margin-top:25px;color:{muted}">Copyright © 2022 <a href="mailto:piratecb@gmail.com" style="text-decoration:none;color:{muted}">up1and</a></p>
         </div>
         """.format(QCoreApplication.translate('MainWindow', 'Version'), __version__, revision(), register,
-            logo=QUrl.fromLocalFile(iconPath('logo.png')).toString(), muted=muted, link=link)
+            logo=logo, muted=muted, link=link)
 
         box.setWindowTitle(title)
         box.setTextFormat(Qt.RichText)

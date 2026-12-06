@@ -1,4 +1,5 @@
 """Tests for the main window, MessageFeed, AlertHost, Features, and RecentBoard."""
+import base64
 import os
 import sys
 import logging
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from PyQt5.QtCore import QEvent, QObject, QUrl, pyqtSignal
+from PyQt5.QtGui import QImage
 from PyQt5.QtWidgets import QMessageBox, QSizePolicy, QSystemTrayIcon
 
 from tafor import __version__
@@ -18,6 +20,7 @@ from tafor.core.models import Metar, Sigmet, Taf, createDatabase
 from tafor.core.parsers import SigmetParser, formatReport
 from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
+from tafor.core.utils.common import iconPath
 from tafor.ui import main as main_module
 from tafor.ui.main import (
     AerodromeFeature,
@@ -25,7 +28,9 @@ from tafor.ui.main import (
     MainWindow,
     MessageFeed,
     SigmetFeature,
+    renderSvg,
     restartArgs,
+    trayIcon,
 )
 from tafor.ui.panels import (
     NotificationCard, NotificationModel, RecentBoard, ReviewCard, ReviewModel,
@@ -1410,34 +1415,70 @@ class TestMainWindow:
     def test_the_frame_paints_a_white_content_area(self, window):
         assert window.scrollContents.autoFillBackground() is True
 
-    @pytest.mark.parametrize('product, expected', [
-        ('Windows 10 (10.0)', 'light'),
-        ('Windows 11 (10.0)', 'light'),
-        ('Ubuntu 22.04', 'light'),
-        ('macOS 14.0', 'dark'),
-        ('FreeBSD 14.0', 'normal'),
+    @staticmethod
+    def _opaqueColors(icon, size=32):
+        image = icon.pixmap(size, size).toImage()
+        return {
+            (c.red(), c.green(), c.blue())
+            for y in range(image.height())
+            for x in range(image.width())
+            for c in (image.pixelColor(x, y),)
+            if c.alpha() == 255
+        }
+
+    def test_darwin_tray_icon_is_template_mask(self, monkeypatch):
+        monkeypatch.setattr(main_module.sys, 'platform', 'darwin')
+
+        icon = trayIcon()
+
+        assert icon.isNull() is False
+        assert icon.isMask() is True
+        assert self._opaqueColors(icon) == {(0, 0, 0)}
+
+    @pytest.mark.parametrize('lightTaskbar, expectedColor', [
+        (True, (0, 0, 0)),
+        (False, (255, 255, 255)),
     ])
-    def test_the_tray_style_follows_the_platform(self, window, monkeypatch, product, expected):
-        monkeypatch.setattr(window, 'sysInfo', product)
+    def test_windows_tray_icon_follows_system_uses_light_theme(self, monkeypatch, lightTaskbar, expectedColor):
+        monkeypatch.setattr(main_module.sys, 'platform', 'win32')
+        monkeypatch.setattr(main_module, 'isWindowsLightTaskbar', lambda: lightTaskbar)
 
-        assert window.trayStyle() == expected
+        icon = trayIcon()
 
-    def test_a_dark_tray_icon_is_a_mask(self, window, monkeypatch):
-        tray = FakeTray()
-        monkeypatch.setattr(window, 'tray', tray)
+        assert icon.isNull() is False
+        assert icon.isMask() is False
+        assert self._opaqueColors(icon) == {expectedColor}
 
-        window.setTrayIcon('dark')
+    def test_linux_tray_icon_is_white_vector(self, monkeypatch):
+        monkeypatch.setattr(main_module.sys, 'platform', 'linux')
 
-        assert tray.icon.isMask() is True
+        icon = trayIcon()
 
-    def test_an_unknown_style_falls_back_to_the_normal_icon(self, window, monkeypatch):
-        tray = FakeTray()
-        monkeypatch.setattr(window, 'tray', tray)
+        assert icon.isNull() is False
+        assert icon.isMask() is False
+        assert self._opaqueColors(icon) == {(255, 255, 255)}
 
-        window.setTrayIcon('nonsense')
+    def test_other_platform_tray_icon_falls_back_to_color_logo(self, monkeypatch):
+        monkeypatch.setattr(main_module.sys, 'platform', 'freebsd14')
 
-        assert tray.icon.isNull() is False
-        assert tray.icon.isMask() is False
+        icon = trayIcon()
+
+        assert icon.isNull() is False
+        assert icon.isMask() is False
+        assert len(self._opaqueColors(icon)) > 1
+
+    @pytest.mark.parametrize('dpr, expectedPx', [
+        (1.0, 96),
+        (2.0, 192),
+    ])
+    def test_render_svg_renders_at_physical_pixels(self, dpr, expectedPx):
+        uri = renderSvg(iconPath('logo.svg'), 96, dpr)
+        assert uri.startswith('data:image/png;base64,')
+
+        payload = base64.b64decode(uri.split(',', 1)[1])
+        image = QImage.fromData(payload, 'PNG')
+        assert image.width() == expectedPx
+        assert image.height() == expectedPx
 
     def test_hide_tray_hides_the_icon(self, window, monkeypatch):
         tray = FakeTray()
@@ -1447,14 +1488,13 @@ class TestMainWindow:
 
         assert tray.hidden == 1
 
-    def test_the_macos_tray_menu_swaps_the_icon(self, buildWindow, monkeypatch):
-        monkeypatch.setattr(main_module.QSysInfo, 'prettyProductName', lambda: 'macOS 14.0')
+    def test_the_macos_tray_menu_keeps_the_mask_icon(self, buildWindow, monkeypatch):
+        monkeypatch.setattr(main_module.sys, 'platform', 'darwin')
         window = buildWindow()
-        assert window.sysInfo == 'macOS 14.0'
         assert window.tray.icon().isMask() is True
 
         window.trayMenu.aboutToShow.emit()
-        assert window.tray.icon().isMask() is False
+        assert window.tray.icon().isMask() is True
 
         window.trayMenu.aboutToHide.emit()
         assert window.tray.icon().isMask() is True
@@ -2027,6 +2067,8 @@ class TestMainWindow:
         assert boxes[0].title == 'About'
         assert 'Unregistered' in boxes[0].text
         assert __version__ in boxes[0].text
+        assert 'data:image/png;base64,' in boxes[0].text
+        assert 'width="96" height="96"' in boxes[0].text
         assert boxes[0].executed == 1
 
     def test_about_reports_the_days_remaining_when_registered(self, window, monkeypatch):

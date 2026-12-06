@@ -753,7 +753,7 @@ class TestMain:
         app = FakeQApplication.instances[0]
         assert app.argv == ['tafor']
         assert app.quitOnLastWindowClosed is False
-        assert app.windowIcon == ('ICON', app_module.iconPath('logo.png'))
+        assert app.windowIcon == ('ICON', app_module.iconPath('logo.svg'))
         assert app.font == 'FONT'
         assert env.calls.highDpi == [env.conf]
         assert env.calls.translations == [app]

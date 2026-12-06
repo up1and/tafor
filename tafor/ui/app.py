@@ -211,7 +211,7 @@ def main(argv=None):
 
     app = QApplication(argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setWindowIcon(QIcon(iconPath('logo.png')))
+    app.setWindowIcon(QIcon(iconPath('logo.svg')))
     app.setFont(uiFont(pointSize=9))
     installTranslations(app)
     applyStyle(app, runtime.conf)
