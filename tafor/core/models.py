@@ -67,16 +67,6 @@ class Taf(MessageMixin, Base):
     def flattenedText(self):
         return self.text.replace('\n', ' ')
 
-    @property
-    def report(self):
-        parser = self.parser()
-        parts = [self.heading, parser.renderer()]
-        return '\n'.join(filter(None, parts))
-
-    def parser(self, **kwargs):
-        from tafor.core.parsers.taf import TafParser
-        return TafParser(self.text, created=self.created, **kwargs)
-
 class Metar(MessageMixin, Base):
     __tablename__ = 'metars'
     __table_args__ = (
@@ -95,14 +85,6 @@ class Metar(MessageMixin, Base):
     @property
     def category(self):
         return 'METAR'
-
-    @property
-    def report(self):
-        return self.text
-
-    def parser(self, trendOnly=True, **kwargs):
-        from tafor.core.parsers.metar import MetarParser
-        return MetarParser(self.text, trendOnly=trendOnly, **kwargs)
 
 class Trend(MessageMixin, Base):
     __tablename__ = 'trends'
@@ -125,10 +107,6 @@ class Trend(MessageMixin, Base):
     @property
     def category(self):
         return 'TREND'
-
-    @property
-    def report(self):
-        return self.text
 
 
     def isNosig(self):
@@ -160,25 +138,6 @@ class Sigmet(MessageMixin, Base):
             return 'AIRMET'
         return 'SIGMET'
 
-    @property
-    def report(self):
-        parts = [self.heading, self.text]
-        return '\n'.join(filter(None, parts))
-
-    def parser(self, **kwargs):
-        from tafor.core.parsers.sigmet import SigmetParser
-        return SigmetParser(self.report, created=self.created, **kwargs)
-
-
-    def expired(self):
-        parser = self.parser()
-        return parser.valids[1] if parser.valids else None
-
-
-    def isExpired(self):
-        ending = self.expired()
-        return ending is not None and utcnow() > ending
-
 class Other(MessageMixin, Base):
     __tablename__ = 'others'
 
@@ -205,10 +164,6 @@ class Other(MessageMixin, Base):
     @property
     def type(self):
         return ''
-
-    @property
-    def report(self):
-        return self.text
 
 class Database:
 

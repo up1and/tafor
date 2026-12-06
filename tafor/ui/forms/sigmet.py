@@ -7,6 +7,7 @@ from PyQt5.QtGui import QRegExpValidator, QIntValidator, QTextCharFormat, QTextC
 from PyQt5.QtCore import Qt, QRegExp, QCoreApplication, QSignalBlocker, pyqtSignal
 from PyQt5.QtWidgets import QComboBox, QWidget, QLabel, QLineEdit, QToolButton
 
+from tafor.core.parsers import SigmetParser, formatReport
 from tafor.core.parsers.base import Pattern
 from tafor.core.parsers.advisory import AshAdvisoryParser, TyphoonAdvisoryParser
 from tafor.core.sigmet import (
@@ -994,7 +995,7 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
         same-numbered rows differ in their data, not in their text."""
         options = []
         for sig in sigmets:
-            parser = sig.parser()
+            parser = SigmetParser(formatReport(sig), created=sig.created)
             options.append((parser.sequence(), parser.validTime()))
 
         if options:

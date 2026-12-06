@@ -15,6 +15,7 @@ from tafor import __version__
 from tafor.core.config import createConfig
 from tafor.core.license import License
 from tafor.core.models import Metar, Sigmet, Taf, createDatabase
+from tafor.core.parsers import SigmetParser, formatReport
 from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
 from tafor.ui import main as main_module
@@ -950,12 +951,12 @@ class TestSigmetFeature:
 
         assert sigmet.geometry(cnl) is None
 
-    def test_a_failed_area_render_is_swallowed(self, sigmet, caplog):
-        def explode():
+    def test_a_failed_area_render_is_swallowed(self, sigmet, caplog, monkeypatch):
+        def explode(*args, **kwargs):
             raise RuntimeError('bad geometry')
 
-        message = SimpleNamespace(
-            category='SIGMET', isCnl=lambda: False, text=SIGMET_ACTIVE, parser=explode)
+        monkeypatch.setattr(main_module, 'SigmetParser', explode)
+        message = Sigmet(type='WS', text=SIGMET_ACTIVE, created=MOMENT)
 
         with caplog.at_level(logging.ERROR, logger='tafor.main'):
             assert sigmet.geometry(message) is None
@@ -969,7 +970,7 @@ class TestSigmetFeature:
         with database.session() as session:
             session.add(entry)
         context.current.setState([entry])
-        context.sigmet.add(entry.uuid, entry.parser(), MOMENT)
+        context.sigmet.add(entry.uuid, SigmetParser(formatReport(entry), created=entry.created), MOMENT)
 
         entries = sigmet.recentEntries()
         board.sync(entries)
@@ -1065,7 +1066,7 @@ class TestSigmetFeature:
         sigmet.setReminder(entry, True)
         assert entry.uuid in context.sigmet.entries
 
-        sigmet.activeReminder = {'uuid': entry.uuid, 'text': entry.parser(), 'time': MOMENT}
+        sigmet.activeReminder = {'uuid': entry.uuid, 'text': SigmetParser(formatReport(entry), created=entry.created), 'time': MOMENT}
         sigmet.setReminder(entry, False)
 
         assert entry.uuid not in context.sigmet.entries
@@ -1082,8 +1083,8 @@ class TestSigmetFeature:
         due2 = Sigmet(uuid='sig-2', type='WS',
                       heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
                       text='ZJSA SANYA FIR EMBD TS=')
-        context.sigmet.add(due1.uuid, due1.parser(), MOMENT)
-        context.sigmet.add(due2.uuid, due2.parser(), MOMENT)
+        context.sigmet.add(due1.uuid, SigmetParser(formatReport(due1), created=due1.created), MOMENT)
+        context.sigmet.add(due2.uuid, SigmetParser(formatReport(due2), created=due2.created), MOMENT)
 
         sigmet.check()
         assert 'SIGMET 1' in alerts.reminders['sigmet'][0]
@@ -1100,7 +1101,7 @@ class TestSigmetFeature:
     def test_sigmet_reminder_returns_when_switch_is_off(self, sigmet, alerts, remind_conf, context):
         due = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
                      text='ZJSA SANYA FIR OBSC TS=')
-        context.sigmet.add(due.uuid, due.parser(), MOMENT)
+        context.sigmet.add(due.uuid, SigmetParser(formatReport(due), created=due.created), MOMENT)
         remind_conf.remindSigmet = False
 
         sigmet.check()

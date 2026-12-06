@@ -3,6 +3,8 @@ import logging
 
 from tafor.core.events import Event
 from tafor.core.geometry.projection import UnsupportedProjection, WebMercator, proj
+from tafor.core.license import LicenseService
+from tafor.core.parsers import MetarParser, SigmetParser, formatReport
 from tafor.core.taf.spec import CurrentTaf, SpecFC, SpecFT24, SpecFT30
 from tafor.core.utils.time import utcnow
 
@@ -107,6 +109,26 @@ class RemoteMessageService:
         self.event.messagesStored.emit()
 
 
+class SigmetFilter:
+
+    def __init__(self, category=None, designator=None, includeCancelled=False):
+        self.category = category
+        self.designator = designator
+        self.includeCancelled = includeCancelled
+
+    def designators(self):
+        if self.designator:
+            return [self.designator]
+
+        if self.category == 'SIGMET':
+            return ['WS', 'WC', 'WV']
+
+        if self.category == 'AIRMET':
+            return ['WA']
+
+        return []
+
+
 class CurrentSigmetService:
     def __init__(self, state, event):
         self.state = state
@@ -124,8 +146,6 @@ class CurrentSigmetService:
         return True
 
     def filterSigmets(self, sigmetFilter=None):
-        from tafor.core.repositories import SigmetFilter
-
         sigmetFilter = sigmetFilter or SigmetFilter()
 
         if sigmetFilter.includeCancelled:
@@ -403,14 +423,14 @@ class SigmetMonitorService:
         repository uses to decide what is still current -- one rule for what
         "the report this cancels" means, not a second copy that drifts.
         """
-        sig = message.parser()
+        sig = SigmetParser(formatReport(message), created=message.created)
         if message.isCnl():
             target = sig.cancelledIdentity()
             for uuid, value in list(self.state.entries.items()):
                 if target is not None and value['text'].identity() == target:
                     self.remove(uuid=uuid)
         else:
-            self.add(uuid=message.uuid, text=sig, time=message.expired())
+            self.add(uuid=message.uuid, text=sig, time=sig.expired())
 
 
 class NotificationService:
@@ -452,9 +472,6 @@ class NotificationService:
         return 'CUSTOM'
 
     def parser(self):
-        from tafor.core.parsers.metar import MetarParser
-        from tafor.core.parsers.sigmet import SigmetParser
-
         message = self.state.message
 
         if not message:
@@ -536,8 +553,6 @@ class SequenceService:
 class AppContext:
 
     def __init__(self, conf):
-        from tafor.core.license import LicenseService
-
         # Shared event bus
         self.event = Event()
 

@@ -2,6 +2,7 @@ import datetime
 import json
 
 from tafor.core.models import Base, Metar, Other, MessageMixin, Sigmet, Taf, Trend, createDatabase
+from tafor.core.parsers import formatReport
 
 DECLARED_INDEXES = {
     'ix_metars_created',
@@ -55,28 +56,33 @@ class TestMessageMixin:
             assert issubclass(cls, MessageMixin), cls.__name__
 
 
-class TestSigmetExpired:
-    """A SIGMET without a VALID group has no validity window; reading one
-    must not crash and must read as never expiring."""
+class TestFormatReport:
 
-    NO_VALID = ('ZJSA SANYA FIR OBSC TS FCST WI E11223 N1829 - '
-                'E11142 N1916 TOP FL030 MOV N 300KMH NC=')
-    WITH_VALID = ('VALID 100730/101430 ZJHK- ZJSA SANYA FIR OBSC TS FCST '
-                  'WI E11223 N1829 - E11142 N1916 TOP FL030 MOV N 300KMH NC=')
+    def test_taf_renders_with_heading_and_multiline_body(self):
+        taf = Taf(
+            type='FT',
+            heading='FTZJ41 ZJHK 100600',
+            text='TAF ZJHK 100500Z 1006/1112 14004MPS 9999 SCT020 BECMG 1012/1014 00000MPS=',
+            created=datetime.datetime(2026, 6, 10, 6, 0),
+        )
+        assert formatReport(taf) == (
+            'FTZJ41 ZJHK 100600\n'
+            'TAF ZJHK 100500Z 1006/1112 14004MPS 9999 SCT020\n'
+            'BECMG 1012/1014 00000MPS='
+        )
 
-    def test_expired_returns_none_without_valid_group(self):
-        sig = Sigmet(type='WS', text=self.NO_VALID)
-        assert sig.expired() is None
+    def test_sigmet_joins_heading_and_text(self):
+        sig = Sigmet(type='WS', heading='WSZJ31 ZJHK 100700', text='ZJSA SIGMET 1=')
+        assert formatReport(sig) == 'WSZJ31 ZJHK 100700\nZJSA SIGMET 1='
 
-    def test_expired_reads_the_ending_time(self):
-        sig = Sigmet(type='WS', text=self.WITH_VALID,
-                     created=datetime.datetime(2026, 10, 10, 7, 0))
-        ending = sig.expired()
-        assert (ending.day, ending.hour) == (10, 14)
+    def test_sigmet_without_heading_returns_text(self):
+        sig = Sigmet(type='WS', heading=None, text='ZJSA SIGMET 1=')
+        assert formatReport(sig) == 'ZJSA SIGMET 1='
 
-    def test_missing_validity_reads_as_not_expired(self):
-        sig = Sigmet(type='WS', text=self.NO_VALID)
-        assert sig.isExpired() is False
+    def test_metar_trend_other_return_text(self):
+        assert formatReport(Metar(type='SA', text='METAR ZJHK=')) == 'METAR ZJHK='
+        assert formatReport(Trend(text='NOSIG=')) == 'NOSIG='
+        assert formatReport(Other(text='CUSTOM TEXT=')) == 'CUSTOM TEXT='
 
 
 class TestDatabaseSession:

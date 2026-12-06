@@ -270,6 +270,13 @@ class SigmetParser:
         if m:
             return '/'.join(m.groups())
 
+    def expired(self):
+        return self.valids[1] if self.valids else None
+
+    def isExpired(self):
+        ending = self.expired()
+        return ending is not None and utcnow() > ending
+
     def location(self, mode='object'):
         patterns = {
             'polygon': self.grammar.polygon,

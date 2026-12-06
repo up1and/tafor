@@ -14,7 +14,7 @@ import pytest
 
 from tafor.core.geometry import projection
 from tafor.core.models import Sigmet, Taf
-from tafor.core.states import SequenceService
+from tafor.core.states import SequenceService, SigmetFilter
 
 
 @pytest.fixture
@@ -374,3 +374,18 @@ class TestLayerService:
         assert context.layer.filterSelected(['SatB', 'RadarA']) == ['SatB']
         assert context.layer.filterSelected(['RadarA']) == ['RadarA']
         assert context.layer.filterSelected(['SatA', 'Missing']) == ['SatA']
+
+
+class TestSigmetFilter:
+
+    def test_explicit_designator(self):
+        assert SigmetFilter(designator='WS').designators() == ['WS']
+
+    def test_sigmet_category_designators(self):
+        assert SigmetFilter(category='SIGMET').designators() == ['WS', 'WC', 'WV']
+
+    def test_airmet_category_designators(self):
+        assert SigmetFilter(category='AIRMET').designators() == ['WA']
+
+    def test_no_category_means_no_designators(self):
+        assert SigmetFilter().designators() == []

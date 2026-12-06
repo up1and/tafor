@@ -19,10 +19,12 @@ from PyQt5.QtGui import QDesktopServices, QIcon, QPalette
 from PyQt5.QtWidgets import QMainWindow, QMenu, QMessageBox, QSizePolicy, QSpacerItem, QSystemTrayIcon
 
 from tafor import __version__, root
+from tafor.core.parsers import SigmetParser, formatReport
 from tafor.core.taf import CurrentTaf
 from tafor.core.utils.time import utcnow
 from tafor.core.utils.common import iconPath, revision, checkVersion
-from tafor.core.repositories import SigmetFilter, subscribedTypes
+from tafor.core.repositories import subscribedTypes
+from tafor.core.states import SigmetFilter
 from tafor.ui.dialogs import (ChartViewer, CustomSender, SettingDialog, SigmetEditor,
     SigmetSender, TafEditor, TafSender, TrendEditor, TrendSender)
 from tafor.ui.panels import (AirmetTable, Clock, LicenseEditor, LogPanel, MetarTable,
@@ -413,7 +415,7 @@ class AerodromeFeature(Feature):
                     type=message.type,
                     created=message.created,
                     message=message,
-                    text=message.report,
+                    text=formatReport(message),
                 ))
 
         return entries
@@ -595,7 +597,7 @@ class SigmetFeature(Feature):
             return None
 
         try:
-            parser = message.parser()
+            parser = SigmetParser(formatReport(message), created=message.created)
             geos = parser.geo(self.context.layer.boundaries(), trim=True)
             return geos if geos['features'] else None
         except Exception as e:
@@ -610,7 +612,7 @@ class SigmetFeature(Feature):
                 type=message.type,
                 created=message.created,
                 message=message,
-                text=message.report,
+                text=formatReport(message),
                 geo=self.geometry(message),
                 reminded=message.uuid in self.context.sigmet.entries,
             ))
@@ -666,7 +668,8 @@ class SigmetFeature(Feature):
 
     def setReminder(self, message, enabled):
         if enabled:
-            self.context.sigmet.add(message.uuid, message.parser(), message.expired())
+            parser = SigmetParser(formatReport(message), created=message.created)
+            self.context.sigmet.add(message.uuid, parser, parser.expired())
         else:
             self.context.sigmet.remove(message.uuid)
             if self.activeReminder is not None and self.activeReminder['uuid'] == message.uuid:

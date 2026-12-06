@@ -5,9 +5,7 @@ from PyQt5.QtCore import QCoreApplication, QSize, Qt, pyqtSignal
 from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QTextEdit, QLabel, QToolButton
 from PyQt5.QtPrintSupport import QPrintDialog, QPrinter
 
-from tafor.core.parsers.metar import MetarParser
-from tafor.core.parsers.sigmet import SigmetParser
-from tafor.core.parsers.taf import TafParser
+from tafor.core.parsers import MetarParser, SigmetParser, TafParser, formatReport
 from tafor.core.telegram.channels import canResend, counterKey, createChannel
 from tafor.core.telegram.generator import AFTNDecoder
 from tafor.core.utils.common import iconPath
@@ -623,7 +621,7 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         raw = QCoreApplication.translate('Sender', 'Raw Data')
 
         items.extend([
-            (content, message.report),
+            (content, formatReport(message)),
             (raw, message.rawText()),
             (time, '{} UTC'.format(message.created)),
         ])

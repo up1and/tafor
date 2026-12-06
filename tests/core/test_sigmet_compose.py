@@ -6,6 +6,8 @@ from tafor.core.geometry.sketch import (
     CircleSketch, CorridorSketch, EntireSketch, LineSketch, PolygonSketch,
     RectangularSketch,
 )
+from tafor.core.models import Sigmet
+from tafor.core.parsers import SigmetParser
 from tafor.core.sigmet.compose import (
     adjustCancelBeginning, category, composeHeading, formatLocation, nextSequence,
     typhoonCircleFeature, validDuration, validPeriod,
@@ -192,59 +194,6 @@ class TestTyphoonCircleFeature:
         assert typhoonCircleFeature('N2417', '', '50', 'initial') is None
 
 
-class FakePrevParser:
-
-    def __init__(self, sequence, validTime, originator='ZJSA', category='SIGMET'):
-        self._sequence = sequence
-        self._validTime = validTime
-        self._originator = originator
-        self._category = category
-
-    def sequence(self):
-        return self._sequence
-
-    def validTime(self):
-        return self._validTime
-
-    def identity(self):
-        return self._originator, self._category, self._sequence, self._validTime
-
-
-class FakeSig:
-
-    def __init__(self, cancelledIdentity=None):
-        self._cancelledIdentity = cancelledIdentity
-
-    def cancelledIdentity(self):
-        return self._cancelledIdentity
-
-
-class FakeCancelSig(FakeSig):
-    """A cancellation whose originator is known, so the key is complete."""
-
-    def __init__(self, sequence, validTime, category='SIGMET', originator='ZJSA'):
-        super().__init__((originator, category, sequence, validTime))
-
-
-class FakeMessage:
-
-    def __init__(self, uuid='u1', isCnl=False,
-                 expired=datetime.datetime(2026, 8, 23, 16, 0), parser=None):
-        self.uuid = uuid
-        self._isCnl = isCnl
-        self._expired = expired
-        self._parser = parser if parser is not None else 'SIGMET TEXT'
-
-    def isCnl(self):
-        return self._isCnl
-
-    def expired(self):
-        return self._expired
-
-    def parser(self):
-        return self._parser
-
-
 def makeMonitor():
     return SigmetMonitorService(SigmetMonitorState(), None)
 
@@ -252,16 +201,29 @@ def makeMonitor():
 def test_sync_sigmet_reminder_adds_entry_on_send():
     monitor = makeMonitor()
     expired = datetime.datetime(2026, 8, 23, 16, 0)
-    message = FakeMessage(uuid='u1', expired=expired)
+    message = Sigmet(
+        uuid='u1',
+        type='WS',
+        heading='ZJSA SIGMET 1 VALID 231200/231600 ZJHK-',
+        text='ZJSA SANYA FIR OBSC TS=',
+        created=NOW,
+    )
 
     monitor.updateReminders(message)
 
-    assert monitor.entries == {'u1': {'text': 'SIGMET TEXT', 'time': expired}}
+    assert set(monitor.entries) == {'u1'}
+    assert monitor.entries['u1']['time'] == expired
+    assert monitor.entries['u1']['text'].identity() == ('ZJSA', 'SIGMET', '1', '231200/231600')
 
 
 def test_sync_sigmet_reminder_skips_entries_without_a_validity():
     monitor = makeMonitor()
-    message = FakeMessage(uuid='u1', expired=None)
+    message = Sigmet(
+        uuid='u1',
+        type='WS',
+        text='ZJSA SANYA FIR OBSC TS=',
+        created=NOW,
+    )
 
     monitor.updateReminders(message)
 
@@ -277,14 +239,25 @@ def test_a_cancel_leaves_the_other_product_category_alone():
     """
     monitor = makeMonitor()
     expiry = datetime.datetime(2026, 8, 23, 16, 0)
-    monitor.add('sig', FakePrevParser('A3', '231200/231600', originator='ZJSA',
-                                      category='SIGMET'), expiry)
-    monitor.add('air', FakePrevParser('A3', '231200/231600', originator='ZJSA',
-                                      category='AIRMET'), expiry)
+    monitor.add(
+        'sig',
+        SigmetParser('ZJSA SIGMET A3 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR OBSC TS=', created=NOW),
+        expiry,
+    )
+    monitor.add(
+        'air',
+        SigmetParser('ZJSA AIRMET A3 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR ISOL TS=', created=NOW),
+        expiry,
+    )
 
-    monitor.updateReminders(FakeMessage(uuid='u9', isCnl=True,
-                                        parser=FakeCancelSig('A3', '231200/231600',
-                                                             category='AIRMET')))
+    cancel = Sigmet(
+        uuid='u9',
+        type='WA',
+        heading='ZJSA AIRMET 7 VALID 231200/231600 ZJHK-',
+        text='ZJSA SANYA FIR CNL AIRMET A3 231200/231600=',
+        created=NOW,
+    )
+    monitor.updateReminders(cancel)
 
     assert 'sig' in monitor.entries
     assert 'air' not in monitor.entries
@@ -294,12 +267,25 @@ def test_a_cancel_leaves_another_units_report_alone():
     """Two units can issue the same number for the same window."""
     monitor = makeMonitor()
     expiry = datetime.datetime(2026, 8, 23, 16, 0)
-    monitor.add('ours', FakePrevParser('A3', '231200/231600', originator='ZJSA'), expiry)
-    monitor.add('theirs', FakePrevParser('A3', '231200/231600', originator='ZBPE'), expiry)
+    monitor.add(
+        'ours',
+        SigmetParser('ZJSA SIGMET A3 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR OBSC TS=', created=NOW),
+        expiry,
+    )
+    monitor.add(
+        'theirs',
+        SigmetParser('ZBPE SIGMET A3 VALID 231200/231600 ZBAA-\nZBPE BEIJING FIR SEV TURB=', created=NOW),
+        expiry,
+    )
 
-    monitor.updateReminders(FakeMessage(uuid='u9', isCnl=True,
-                                        parser=FakeCancelSig('A3', '231200/231600',
-                                                             originator='ZBPE')))
+    cancel = Sigmet(
+        uuid='u9',
+        type='WS',
+        heading='ZBPE SIGMET 9 VALID 231200/231600 ZBAA-',
+        text='ZBPE BEIJING FIR CNL SIGMET A3 231200/231600=',
+        created=NOW,
+    )
+    monitor.updateReminders(cancel)
 
     assert 'ours' in monitor.entries
     assert 'theirs' not in monitor.entries
@@ -307,14 +293,26 @@ def test_a_cancel_leaves_another_units_report_alone():
 
 def test_sync_sigmet_reminder_cancel_drops_matching_entry():
     monitor = makeMonitor()
-    monitor.add('u1', FakePrevParser('A3', '231200/231600'),
-                datetime.datetime(2026, 8, 23, 16, 0))
-    monitor.add('u2', FakePrevParser('A4', '231200/231600'),
-                datetime.datetime(2026, 8, 23, 16, 0))
-    cancelSig = FakeSig(cancelledIdentity=('ZJSA', 'SIGMET', 'A3', '231200/231600'))
-    message = FakeMessage(uuid='u3', isCnl=True, parser=cancelSig)
+    expiry = datetime.datetime(2026, 8, 23, 16, 0)
+    monitor.add(
+        'u1',
+        SigmetParser('ZJSA SIGMET A3 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR OBSC TS=', created=NOW),
+        expiry,
+    )
+    monitor.add(
+        'u2',
+        SigmetParser('ZJSA SIGMET A4 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR OBSC TS=', created=NOW),
+        expiry,
+    )
+    cancel = Sigmet(
+        uuid='u3',
+        type='WS',
+        heading='ZJSA SIGMET 5 VALID 231200/231600 ZJHK-',
+        text='ZJSA SANYA FIR CNL SIGMET A3 231200/231600=',
+        created=NOW,
+    )
 
-    monitor.updateReminders(message)
+    monitor.updateReminders(cancel)
 
     assert 'u1' not in monitor.entries
     assert 'u2' in monitor.entries

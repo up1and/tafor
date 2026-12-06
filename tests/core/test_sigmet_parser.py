@@ -344,6 +344,40 @@ def test_ash_advisory_flight_level_splits_for_the_editor():
     feature = parser.location('OBS VA CLD')
     assert parser.splitFlightLevel(feature['properties']['flightLevel']) == ('SFC', 'FL480')
 
+
+class TestSigmetExpired:
+    """A SIGMET without a VALID group has no validity window; reading one
+    must not crash and must read as never expiring."""
+
+    NO_VALID = ('ZJSA SANYA FIR OBSC TS FCST WI E11223 N1829 - '
+                'E11142 N1916 TOP FL030 MOV N 300KMH NC=')
+    WITH_VALID = ('VALID 100730/101430 ZJHK- ZJSA SANYA FIR OBSC TS FCST '
+                  'WI E11223 N1829 - E11142 N1916 TOP FL030 MOV N 300KMH NC=')
+
+    def test_expired_returns_none_without_valid_group(self):
+        parser = SigmetParser(self.NO_VALID)
+        assert parser.expired() is None
+
+    def test_expired_reads_the_ending_time(self):
+        parser = SigmetParser(
+            self.WITH_VALID,
+            created=datetime.datetime(2026, 10, 10, 7, 0),
+        )
+        ending = parser.expired()
+        assert (ending.day, ending.hour) == (10, 14)
+
+    def test_missing_validity_reads_as_not_expired(self):
+        parser = SigmetParser(self.NO_VALID)
+        assert parser.isExpired() is False
+
+    def test_past_validity_reads_as_expired(self):
+        parser = SigmetParser(
+            self.WITH_VALID,
+            created=datetime.datetime(2020, 10, 10, 7, 0),
+        )
+        assert parser.isExpired() is True
+
+
 if __name__ == '__main__':
     import pytest
     pytest.main()

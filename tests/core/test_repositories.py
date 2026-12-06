@@ -6,7 +6,7 @@ import logging
 import pytest
 
 from tafor.core.models import Metar, Sigmet, Taf, Trend
-from tafor.core.repositories import (Repositories, SigmetFilter, subscribedTypes)
+from tafor.core.repositories import Repositories, subscribedTypes
 from tafor.core.taf import PrimaryState, SpecFC, composeBody
 from tafor.core.utils.time import utcnow
 
@@ -61,21 +61,6 @@ class TestSubscribedTypes:
 
     def test_sigmet_opt_out(self):
         assert subscribedTypes(True, False) == ['SA', 'SP', 'FT']
-
-
-class TestSigmetFilter:
-
-    def test_explicit_designator(self):
-        assert SigmetFilter(designator='WS').designators() == ['WS']
-
-    def test_sigmet_category_designators(self):
-        assert SigmetFilter(category='SIGMET').designators() == ['WS', 'WC', 'WV']
-
-    def test_airmet_category_designators(self):
-        assert SigmetFilter(category='AIRMET').designators() == ['WA']
-
-    def test_no_category_means_no_designators(self):
-        assert SigmetFilter().designators() == []
 
 
 class TestTafRepository:

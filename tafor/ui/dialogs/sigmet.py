@@ -2,8 +2,9 @@ import logging
 
 from PyQt5.QtCore import QCoreApplication, Qt, pyqtSignal
 
-from tafor.core.repositories import SigmetFilter
+from tafor.core.parsers import SigmetParser, formatReport
 from tafor.core.sigmet import SigmetDraft
+from tafor.core.states import SigmetFilter
 from tafor.core.sigmet.compose import nextSequence
 from tafor.core.utils.time import utcnow
 from tafor.ui.qt import Ui_sigmet
@@ -69,7 +70,7 @@ class SigmetPresenter:
     def databaseText(self, designator):
         last = self.repository.latest(designator)
         if last:
-            return 'database', last.parser().content()
+            return 'database', SigmetParser(formatReport(last), created=last.created).content()
 
     def connectSignals(self):
         self.draft.changed.connect(self.updateNextButton)
@@ -132,7 +133,7 @@ class SigmetPresenter:
 
         geometries = []
         for sig in self.sigmets(designator=designator, category=category):
-            parser = sig.parser()
+            parser = SigmetParser(formatReport(sig), created=sig.created)
             try:
                 geometries.append(parser.geo(boundaries, trim))
             except Exception as e:

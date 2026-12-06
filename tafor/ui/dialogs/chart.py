@@ -12,6 +12,7 @@ from PyQt5.QtChart import (QChart, QChartView, QSplineSeries, QScatterSeries, QV
 
 from tafor.ui.qt import Ui_chart
 from tafor.ui.styles import applyCalendarStyle
+from tafor.core.parsers import MetarParser
 from tafor.core.utils.time import utcnow
 
 logger = logging.getLogger('tafor.chart')
@@ -138,7 +139,7 @@ def cloudPoints(clouds):
 def metarSamples(records):
     """Map metar records to time series samples grouped by quantity.
 
-    records is a sequence of records exposing .created and .parser() whose
+    records is a sequence of records exposing .created and .text whose
     primary metar provides windSpeed()/vis()/... accessors.
 
     Returns (samples, reports) where samples is a dict of list-of-Sample
@@ -165,7 +166,7 @@ def metarSamples(records):
         # keep drawing the rest. VV/// reaches here because the lexer accepts
         # it while ceiling()/clouds() cannot turn '///' into a height.
         try:
-            metar = record.parser().primary
+            metar = MetarParser(record.text, trendOnly=True).primary
             windSpeed = metar.windSpeed()
             vis = metar.vis()
             ceiling = metar.ceiling()
@@ -706,7 +707,7 @@ class ChartViewer(QDialog, Ui_chart.Ui_Chart):
         for i in range(tickCount):
             timestamp = (minx + i * step) / 1000
             index = findIndex(reports, timestamp)
-            arrow = reports[index].parser().primary.windDirection('arrow') or ''
+            arrow = MetarParser(reports[index].text, trendOnly=True).primary.windDirection('arrow') or ''
             # Nothing styles .label-*, but the markup is not inert: Qt lays the
             # label out differently without it, which shifts this axis's
             # gridline antialiasing by a fraction of a pixel. Kept verbatim so

@@ -4,7 +4,7 @@ import logging
 from sqlalchemy import and_
 
 from tafor.core.models import Metar, Sigmet, Taf, Trend
-from tafor.core.parsers.sigmet import SigmetParser
+from tafor.core.parsers import SigmetParser, formatReport
 from tafor.core.taf import CurrentTaf
 from tafor.core.utils.pagination import paginate
 from tafor.core.utils.time import utcnow
@@ -19,26 +19,6 @@ def subscribedTypes(tafSpec, sigmetEnabled):
     if sigmetEnabled:
         types.extend(['WS', 'WC', 'WV', 'WA'])
     return types
-
-
-class SigmetFilter:
-
-    def __init__(self, category=None, designator=None, includeCancelled=False):
-        self.category = category
-        self.designator = designator
-        self.includeCancelled = includeCancelled
-
-    def designators(self):
-        if self.designator:
-            return [self.designator]
-
-        if self.category == 'SIGMET':
-            return ['WS', 'WC', 'WV']
-
-        if self.category == 'AIRMET':
-            return ['WA']
-
-        return []
 
 
 class Repository:
@@ -248,10 +228,10 @@ class SigmetRepository(Repository):
 
         entries = []
         for sig in records:
-            if sig.isExpired():
+            parser = SigmetParser(formatReport(sig), created=sig.created)
+            if parser.isExpired():
                 continue
 
-            parser = sig.parser()
             isCnl = sig.isCnl()
             # A report is addressed by its own identity; a cancellation by the
             # identity it names. The parser answers both in the same shape, so
@@ -288,7 +268,7 @@ class SigmetRepository(Repository):
         """
         recent = now - datetime.timedelta(hours=24)
         sigmets = session.query(Sigmet).filter(Sigmet.created > recent).all()
-        stored = [(sig, sig.parser()) for sig in sigmets]
+        stored = [(sig, SigmetParser(formatReport(sig), created=sig.created)) for sig in sigmets]
 
         results = []
         for message in messages:
