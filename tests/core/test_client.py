@@ -162,6 +162,27 @@ def test_layer_info_failed_image_becomes_none(monkeypatch, caplog):
     assert layers[0]['image'] is None
     assert layers[1]['image'] == b'ok'
     assert 'Failed to download layer image' in caplog.text
+    assert 'http://img/bad' in caplog.text
+    assert 'http://x/layers' not in caplog.text
+
+
+def test_layer_info_http_error_image_becomes_none(monkeypatch, caplog):
+    fake = FakeGet(
+        FakeResponse(payload=[{'image': 'http://img/missing'}, {'image': 'http://img/good'}]),
+        FakeResponse(status_code=404, content=b'<html>Not Found</html>'),
+        FakeResponse(content=b'ok'),
+    )
+    use_responses(monkeypatch, fake)
+
+    with caplog.at_level(logging.WARNING):
+        layers = layerInfo('http://x/layers')
+
+    assert layers[0]['image'] is None
+    assert layers[1]['image'] == b'ok'
+    assert 'Failed to download layer image' in caplog.text
+    assert 'http://img/missing' in caplog.text
+    assert '404' in caplog.text
+    assert 'http://x/layers' not in caplog.text
 
 
 def test_layer_info_missing_image_field_becomes_none(monkeypatch, caplog):
@@ -171,6 +192,7 @@ def test_layer_info_missing_image_field_becomes_none(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING):
         assert layerInfo('http://x/layers') == [{'other': 1, 'image': None}]
     assert 'Failed to download layer image' in caplog.text
+    assert 'http://x/layers' in caplog.text
 
 
 def test_layer_info_rejects_non_list_payload(monkeypatch):

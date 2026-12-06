@@ -44,14 +44,16 @@ def layerInfo(url):
         raise ValueError('The layer payload must be a list, got {}'.format(type(data).__name__))
 
     for layer in data:
+        imageUrl = None
         try:
             imageUrl = layer['image']
             req = requests.get(imageUrl, headers=headers(), timeout=30)
+            req.raise_for_status()
             layer['image'] = req.content
         except Exception as e:
             # A single image that fails is a partial success, not a failed
             # fetch: the layer stays, only without its picture.
-            logger.warning('Failed to download layer image from {}, {}'.format(url, e))
+            logger.warning('Failed to download layer image from {}, {}'.format(imageUrl or url, e))
             layer['image'] = None
     return data
 
