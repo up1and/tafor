@@ -17,40 +17,30 @@ def ipAddress():
     return ip
 
 def checkVersion(releaseVersion, currentVersion):
-    def versionNum(version):
+    def parseVersion(version):
         if version.startswith('v'):
             version = version[1:]
 
-        dev = None
-        nums = version.split('.')
+        parts = version.split('.')
+        isDev = False
 
-        if 'dev' in nums:
-            dev = nums.pop()
+        if parts and parts[-1] == 'dev':
+            isDev = True
+            parts.pop()
 
-        number = 0
-        multiple = 100
+        if not parts:
+            raise ValueError('Invalid version: {!r}'.format(version))
 
-        for n in nums:
-            number += int(n) * multiple
-            multiple = multiple / 10
+        nums = [int(n) for n in parts]
+        if any(n < 0 for n in nums):
+            raise ValueError('Invalid version: {!r}'.format(version))
 
-        return {
-            'version': number,
-            'dev': dev
-        }
+        while len(nums) > 1 and nums[-1] == 0:
+            nums.pop()
 
-    current = versionNum(currentVersion)
-    release = versionNum(releaseVersion)
-    hasNewVersion = False
+        return (tuple(nums), not isDev)
 
-    if release['version'] > current['version']:
-        hasNewVersion = True
-
-    if release['version'] == current['version']:
-        if release['dev'] and current['dev'] is None:
-            hasNewVersion = True
-
-    return hasNewVersion
+    return parseVersion(releaseVersion) > parseVersion(currentVersion)
 
 def gitRevisionHash():
     import subprocess

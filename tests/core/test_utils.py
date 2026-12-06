@@ -29,8 +29,26 @@ def test_check_version():
     assert checkVersion('1.1.1', '1.1')
     assert checkVersion('1.3', '1.1.2')
     assert checkVersion('1.2.dev', '1.1.dev')
-    assert checkVersion('v1.1.dev', 'v1.1')
-    assert not checkVersion('1.0.1', '1.0.1.dev')
+    assert not checkVersion('v1.1.dev', 'v1.1')
+    assert checkVersion('1.0.1', '1.0.1.dev')
+
+    assert checkVersion('v3.0', '3.0.dev')
+    assert checkVersion('v3.0.0', '3.0.dev')
+    assert not checkVersion('3.0.dev', '3.0.dev')
+    assert not checkVersion('3.0.dev', '3.0')
+
+    assert checkVersion('4.0.0', '3.10.0')
+    assert not checkVersion('3.10.0', '4.0.0')
+    assert not checkVersion('2.12.0', '3.1.0')
+    assert checkVersion('3.1.0', '2.12.0')
+    assert checkVersion('1.2.0', '1.1.10')
+
+    assert not checkVersion('1.1.0', '1.1')
+    assert not checkVersion('1.1', '1.1.0')
+
+    for invalid in ('v3.0.0-beta', '', 'dev', '1.dev.0', '1.-1'):
+        with pytest.raises(ValueError):
+            checkVersion(invalid, '3.0')
 
 def test_basic_pagination():
     p = Pagination(None, 1, 20, 500, [])
