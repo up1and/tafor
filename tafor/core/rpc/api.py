@@ -147,14 +147,28 @@ class JSONComponent:
         if req.content_length in (None, 0):
             return
 
-        body = req.bounded_stream.read()
+        max_body_size = 10 * 1024 * 1024
+        body = req.bounded_stream.read(max_body_size + 1) if req.content_length <= max_body_size else None
+        if body is None or len(body) > max_body_size:
+            raise falcon.HTTPContentTooLarge(
+                title='Content Too Large',
+                description='The request body exceeds the maximum allowed size.'
+            )
 
         try:
-            req.context.body = json.loads(body.decode('utf-8'))
+            data = json.loads(body.decode('utf-8'))
 
         except (ValueError, UnicodeDecodeError):
             raise falcon.HTTPBadRequest(title='Malformed JSON',
                                    description='Could not decode the request body. The JSON was incorrect or not encoded as UTF-8.')
+
+        if not isinstance(data, dict):
+            raise falcon.HTTPBadRequest(
+                title='Invalid JSON',
+                description='The JSON request body must be an object.',
+            )
+
+        req.context.body = data
 
 
 class MainResource:

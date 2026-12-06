@@ -508,3 +508,28 @@ def test_malformed_json_is_400(client):
         headers={**_auth(), 'Content-Type': 'application/json'},
         body='{not json')
     assert response.status == falcon.HTTP_400
+
+
+@pytest.mark.parametrize('payload', ['[]', '"hello"', '123', 'null', 'true'])
+def test_non_object_json_is_400(client, payload):
+    response = client.simulate_post(
+        '/api/notifications',
+        headers={**_auth(), 'Content-Type': 'application/json'},
+        body=payload)
+    assert response.status == falcon.HTTP_400
+
+
+def test_non_object_json_on_get_collection_is_400(client):
+    response = client.simulate_get(
+        '/api/metars',
+        headers={**_auth(), 'Content-Type': 'application/json'},
+        body='[]')
+    assert response.status == falcon.HTTP_400
+
+
+def test_json_body_exceeding_max_size_is_413(client):
+    response = client.simulate_post(
+        '/api/notifications',
+        headers={**_auth(), 'Content-Type': 'application/json'},
+        body=b' ' * (10 * 1024 * 1024 + 1))
+    assert response.status == falcon.HTTP_413
