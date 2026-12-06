@@ -24,8 +24,14 @@ class Layer:
             layers = {}
 
         self.image = layers.get('image', None)
-        self.name = layers.get('name', 'Untititled')
-        self.extent = layers.get('extent', [])
+        self.name = layers.get('name', 'Untitled')
+        extent = layers.get('extent', [])
+        if isinstance(extent, (list, tuple)) and len(extent) == 4 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in extent
+        ):
+            self.extent = list(extent)
+        else:
+            self.extent = []
         self.proj = layers.get('proj', '')
         self.overlay = layers.get('overlay', 'standalone')
         self._updated = layers.get('updated', None)
@@ -270,15 +276,18 @@ class LayerService:
         ]
 
     def maxExtent(self):
-        layers = self.state.layers
-        if not layers:
+        extents = [
+            layer.extent for layer in self.state.layers
+            if isinstance(layer.extent, (list, tuple)) and len(layer.extent) == 4
+        ]
+        if not extents:
             return []
 
         return [
-            min(l.extent[0] for l in layers),
-            min(l.extent[1] for l in layers),
-            max(l.extent[2] for l in layers),
-            max(l.extent[3] for l in layers)
+            min(e[0] for e in extents),
+            min(e[1] for e in extents),
+            max(e[2] for e in extents),
+            max(e[3] for e in extents)
         ]
 
     def boundaries(self):

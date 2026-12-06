@@ -14,7 +14,7 @@ import pytest
 
 from tafor.core.geometry import projection
 from tafor.core.models import Sigmet, Taf
-from tafor.core.states import SequenceService, SigmetFilter
+from tafor.core.states import Layer, SequenceService, SigmetFilter
 
 
 @pytest.fixture
@@ -374,6 +374,35 @@ class TestLayerService:
         assert context.layer.filterSelected(['SatB', 'RadarA']) == ['SatB']
         assert context.layer.filterSelected(['RadarA']) == ['RadarA']
         assert context.layer.filterSelected(['SatA', 'Missing']) == ['SatA']
+
+    def test_layer_defaults_and_extent_normalization(self):
+        default = Layer()
+        assert default.name == 'Untitled'
+        assert default.extent == []
+
+        for bad in (None, [], [1, 2], 'bad', [1, 2, 'x', 4], [True, 0, 1, 1]):
+            assert Layer({'extent': bad}).extent == []
+
+        valid = Layer({'extent': (100, 10.5, 120, 30)})
+        assert valid.extent == [100, 10.5, 120, 30]
+
+    def test_max_extent_handles_missing_and_malformed_extents(self, context):
+        assert context.layer.maxExtent() == []
+
+        context.layer.setLayer([
+            {'name': 'Missing'},
+            {'name': 'Malformed', 'extent': [1, 2]},
+            {'name': 'WrongType', 'extent': None},
+        ])
+        assert context.layer.maxExtent() == []
+
+        context.layer.setLayer([
+            {'name': 'Missing'},
+            {'name': 'Malformed', 'extent': 'bad'},
+            {'name': 'ValidA', 'extent': [100, 10, 120, 25]},
+            {'name': 'ValidB', 'extent': [95, 15, 130, 30]},
+        ])
+        assert context.layer.maxExtent() == [95, 10, 130, 30]
 
 
 class TestSigmetFilter:
