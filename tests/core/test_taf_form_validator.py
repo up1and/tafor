@@ -1,7 +1,8 @@
 import datetime
 
-from tafor.core.taf.states import GroupState, PrimaryState, SegmentState, TemperatureState
+from tafor.core.taf.states import GroupState, PrimaryState, SegmentState, TemperatureState, TrendState
 from tafor.core.taf.validator import (
+    SegmentFieldSchema,
     checkCloud,
     checkFmOverlap,
     checkFmPeriod,
@@ -484,6 +485,16 @@ class TestCheckTrendPeriod:
         start = (self.now() + datetime.timedelta(minutes=10)).strftime('%H%M')
         for value in (start + '/1', start + '/10'):
             assert checkTrendPeriod(value, now=self.now()) == 'Trend valid time is not correct'
+
+    def test_fm_tl_period_pattern_accepts_midnight_and_rejects_single_2400(self):
+        schema = SegmentFieldSchema()
+        state = TrendState('MPS', fmChecked=True, tlChecked=True)
+
+        for valid in ('2200/2400', '2300/0030', '0915/1000', '0000/0100'):
+            assert schema.isAcceptable('period', valid, state) is True
+
+        for invalid in ('2400', '2400/0100', '2200/2401', '2200'):
+            assert schema.isAcceptable('period', invalid, state) is False
 
 
 if __name__ == '__main__':

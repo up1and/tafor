@@ -5,7 +5,7 @@ import pytest
 from tafor.core.utils.common import checkVersion
 from tafor.core.utils.pagination import Pagination
 from tafor import core
-from tafor.core.utils.time import ceilTime, parsePeriod, parseTime, parseTimez, timeAgo
+from tafor.core.utils.time import addMonths, ceilTime, parsePeriod, parseTime, parseTimez, timeAgo
 from tafor.core.models import Taf
 
 
@@ -23,6 +23,29 @@ def test_frozen_clock_reaches_column_defaults_and_parsers(database, frozen_time)
 def test_parse_timez_accepts_basetime():
     basetime = datetime.datetime(2026, 6, 5, 3, 0)
     assert parseTimez('100800', basetime=basetime) == datetime.datetime(2026, 6, 10, 8, 0)
+
+
+def test_parse_timez_cross_month_and_year_boundaries():
+    assert parseTimez('302355', basetime=datetime.datetime(2026, 4, 1, 0, 5)) == datetime.datetime(2026, 3, 30, 23, 55)
+    assert parseTimez('010000', basetime=datetime.datetime(2026, 3, 31, 23, 55)) == datetime.datetime(2026, 4, 1, 0, 0)
+    assert parseTimez('312355', basetime=datetime.datetime(2026, 4, 1, 0, 5)) == datetime.datetime(2026, 3, 31, 23, 55)
+    assert parseTimez('312355', basetime=datetime.datetime(2026, 1, 1, 0, 5)) == datetime.datetime(2025, 12, 31, 23, 55)
+    assert parseTimez('010005', basetime=datetime.datetime(2025, 12, 31, 23, 55)) == datetime.datetime(2026, 1, 1, 0, 5)
+    assert parseTimez('292355', basetime=datetime.datetime(2024, 3, 1, 0, 5)) == datetime.datetime(2024, 2, 29, 23, 55)
+
+    for invalid in ('000000', '320000'):
+        with pytest.raises(ValueError):
+            parseTimez(invalid, basetime=datetime.datetime(2026, 4, 1, 0, 5))
+
+
+def test_add_months():
+    assert addMonths(datetime.datetime(2026, 6, 15, 12, 30, 45), 1) == datetime.datetime(2026, 7, 15, 12, 30, 45)
+    assert addMonths(datetime.datetime(2026, 6, 15, 12, 30, 45), -1) == datetime.datetime(2026, 5, 15, 12, 30, 45)
+    assert addMonths(datetime.datetime(2025, 12, 20, 8, 0), 1) == datetime.datetime(2026, 1, 20, 8, 0)
+    assert addMonths(datetime.datetime(2026, 1, 20, 8, 0), -1) == datetime.datetime(2025, 12, 20, 8, 0)
+    assert addMonths(datetime.datetime(2026, 1, 31, 8, 0), 1) == datetime.datetime(2026, 2, 28, 8, 0)
+    assert addMonths(datetime.datetime(2024, 1, 31, 8, 0), 1) == datetime.datetime(2024, 2, 29, 8, 0)
+    assert addMonths(datetime.datetime(2026, 3, 31, 8, 0), -1) == datetime.datetime(2026, 2, 28, 8, 0)
 
 
 def test_check_version():

@@ -1,8 +1,6 @@
 import calendar
 import datetime
 
-from dateutil import relativedelta
-
 from tafor.core import translate
 
 
@@ -21,6 +19,14 @@ def isOverlap(basetime, reftime):
     return total > 0
 
 
+def addMonths(dt, months):
+    total = dt.year * 12 + (dt.month - 1) + months
+    year, month = divmod(total, 12)
+    month += 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return dt.replace(year=year, month=month, day=day)
+
+
 def parseDayHour(day, hour, basetime, delta=None):
     day = int(day)
     hour = int(hour)
@@ -29,14 +35,11 @@ def parseDayHour(day, hour, basetime, delta=None):
     else:
         time = datetime.datetime(basetime.year, basetime.month, day, hour)
 
-    deltas = {
-        'month': relativedelta.relativedelta(months=1),
-        'day': datetime.timedelta(days=1),
-    }
-
-    timedelta = deltas.get(delta, None)
-    if timedelta and time < basetime:
-        time += timedelta
+    if time < basetime:
+        if delta == 'month':
+            time = addMonths(time, 1)
+        elif delta == 'day':
+            time += datetime.timedelta(days=1)
 
     return time
 
@@ -46,13 +49,13 @@ def parseStandardPeriod(period, basetime=None):
     startTime, endTime = period.split('/')
 
     if max([int(startTime[:2]), int(endTime[:2])]) > calendar.monthrange(basetime.year, basetime.month)[1]:
-        basetime -= relativedelta.relativedelta(months=1)
+        basetime = addMonths(basetime, -1)
 
     start = parseDayHour(startTime[:2], startTime[2:], basetime, delta='month')
     end = parseDayHour(endTime[:2], endTime[2:], basetime, delta='month')
 
     if end <= start:
-        end += relativedelta.relativedelta(months=1)
+        end = addMonths(end, 1)
 
     return start, end
 
@@ -105,12 +108,12 @@ def parseDayHourMinute(day, hour, minute, basetime=None):
     minute = int(minute)
 
     if day > calendar.monthrange(basetime.year, basetime.month)[1]:
-        basetime = basetime + relativedelta.relativedelta(months=1)
+        basetime = addMonths(basetime, 1)
         time = datetime.datetime(basetime.year, basetime.month, day, hour, minute)
     else:
         time = datetime.datetime(basetime.year, basetime.month, day, hour, minute)
         if time < basetime:
-            time = time + relativedelta.relativedelta(months=1)
+            time = addMonths(time, 1)
 
     return time
 
@@ -131,10 +134,17 @@ def parseTimez(timez, basetime=None):
     hour = int(timez[2:4])
     minute = int(timez[4:6])
 
-    if day > calendar.monthrange(basetime.year, basetime.month)[1]:
-        basetime -= relativedelta.relativedelta(months=1)
+    month = basetime.replace(day=1)
+    candidates = []
+    for offset in (0, -1, 1):
+        target = addMonths(month, offset)
+        if 1 <= day <= calendar.monthrange(target.year, target.month)[1]:
+            candidates.append(datetime.datetime(target.year, target.month, day, hour, minute))
 
-    return datetime.datetime(basetime.year, basetime.month, day, hour, minute)
+    if not candidates:
+        raise ValueError('Invalid day for timez: {!r}'.format(timez))
+
+    return min(candidates, key=lambda dt: abs(dt - basetime))
 
 
 def ceilTime(value, amount=10):
