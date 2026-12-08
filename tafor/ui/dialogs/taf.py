@@ -1,5 +1,5 @@
 from PyQt5.QtCore import QCoreApplication, pyqtSignal
-from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLayout
+from PyQt5.QtWidgets import QVBoxLayout, QLayout
 
 from tafor.core.taf import TafDraft, amendSequence
 from tafor.ui.dialogs.base import BaseEditor
@@ -15,11 +15,20 @@ class TafPresenter:
     from live there too.
     """
 
-    def __init__(self, view, draft, conf, repository=None):
+    def __init__(self, view, context, conf, repository=None):
         self.view = view
-        self.draft = draft
+        self.context = context
         self.conf = conf
         self.repository = repository
+        self.draft = TafDraft(
+            context.taf.spec,
+            unit=conf.units.tafSpeed,
+            icao=conf.airport,
+            bulletinNumber=conf.bulletinNumber,
+            weathers=conf.weatherList,
+            intensityWeathers=conf.weatherWithIntensityList,
+            autoComplete=lambda: conf.autoCompletionGroupTime,
+        )
 
     def initialize(self):
         self.connectSignals()
@@ -91,8 +100,13 @@ class TafPresenter:
             self.view.finished.emit(self.compose())
 
     def compose(self):
-        """The draft composes itself; the presenter only hands the model on."""
-        return self.view.compose()
+        """The draft composes itself against the settings as they are now.
+
+        The bulletin prefix is a setting, not a document fact: syncing it here
+        is what keeps a heading composed after a settings change current.
+        """
+        self.draft.bulletinNumber = self.conf.bulletinNumber
+        return self.draft.compose()
 
     def hasAcceptableInput(self):
         """Whether the draft could be sent: the primary and every selected group."""
@@ -115,47 +129,36 @@ class TafEditor(BaseEditor):
 
     def __init__(self, parent=None, sender=None, conf=None, context=None, repository=None):
         super().__init__(parent, sender, conf, context)
-        self.setupUi()
-        self.presenter = TafPresenter(self, self.draft, conf, repository)
+        self.presenter = TafPresenter(self, context, conf, repository)
+        self.setupUi(self.presenter.draft)
         self.presenter.initialize()
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Terminal Aerodrome Forecast'))
 
-    def setupUi(self):
-        window = QWidget(self)
-        layout = QVBoxLayout(window)
+    def setupUi(self, draft):
+        layout = QVBoxLayout(self)
         layout.setSizeConstraint(QLayout.SetFixedSize)
         layout.setSpacing(18)
 
-        self.draft = TafDraft(
-            self.context.taf.spec,
-            unit=self.conf.units.tafSpeed,
-            icao=self.conf.airport,
-            bulletinNumber=self.conf.bulletinNumber,
-            weathers=self.conf.weatherList,
-            intensityWeathers=self.conf.weatherWithIntensityList,
-            autoComplete=lambda: self.conf.autoCompletionGroupTime,
-        )
-
         temperaturePipelines = [
-            self.draft.pipelines[('temp', index)]
-            for index in range(len(self.draft.primary.temperatures))
+            draft.pipelines[('temp', index)]
+            for index in range(len(draft.primary.temperatures))
         ]
         self.primary = TafPrimarySegment(
-            pipeline=self.draft.pipelines['primary'],
+            pipeline=draft.pipelines['primary'],
             temperaturePipelines=temperaturePipelines,
             conf=self.conf,
             context=self.context,
         )
         # Every group reads the primary report's window and period straight from
         # the draft's primary state.
-        kwargs = dict(conf=self.conf, context=self.context, primary=self.draft.primary)
-        self.fm = TafFmSegment('FM', pipeline=self.draft.pipelines[('FM', 1)], **kwargs)
-        self.becmg1 = TafBecmgSegment('BECMG', pipeline=self.draft.pipelines[('BECMG', 1)], **kwargs)
-        self.becmg2 = TafBecmgSegment('BECMG', pipeline=self.draft.pipelines[('BECMG', 2)], **kwargs)
-        self.becmg3 = TafBecmgSegment('BECMG', pipeline=self.draft.pipelines[('BECMG', 3)], **kwargs)
-        self.tempo1 = TafTempoSegment('TEMPO', pipeline=self.draft.pipelines[('TEMPO', 1)], **kwargs)
-        self.tempo2 = TafTempoSegment('TEMPO', pipeline=self.draft.pipelines[('TEMPO', 2)], **kwargs)
-        self.tempo3 = TafTempoSegment('TEMPO', pipeline=self.draft.pipelines[('TEMPO', 3)], **kwargs)
+        kwargs = dict(conf=self.conf, context=self.context, primary=draft.primary)
+        self.fm = TafFmSegment('FM', pipeline=draft.pipelines[('FM', 1)], **kwargs)
+        self.becmg1 = TafBecmgSegment('BECMG', pipeline=draft.pipelines[('BECMG', 1)], **kwargs)
+        self.becmg2 = TafBecmgSegment('BECMG', pipeline=draft.pipelines[('BECMG', 2)], **kwargs)
+        self.becmg3 = TafBecmgSegment('BECMG', pipeline=draft.pipelines[('BECMG', 3)], **kwargs)
+        self.tempo1 = TafTempoSegment('TEMPO', pipeline=draft.pipelines[('TEMPO', 1)], **kwargs)
+        self.tempo2 = TafTempoSegment('TEMPO', pipeline=draft.pipelines[('TEMPO', 2)], **kwargs)
+        self.tempo3 = TafTempoSegment('TEMPO', pipeline=draft.pipelines[('TEMPO', 3)], **kwargs)
         
         self.becmgs = [self.fm, self.becmg1, self.becmg2, self.becmg3]
         self.tempos = [self.tempo1, self.tempo2, self.tempo3]
@@ -184,7 +187,6 @@ class TafEditor(BaseEditor):
             checkbox.clicked.connect(lambda _, key=key: self.groupToggled.emit(*key))
             
         self.addBottomBox(layout)
-        self.setLayout(layout)
 
     def segments(self, selectedOnly=False):
         """Return segments, optionally filtering for the selected groups."""
@@ -198,7 +200,7 @@ class TafEditor(BaseEditor):
         The draft holds both halves of that, so the order is read off it rather
         than off `self.groups`.
         """
-        return [self.segmentsByKey[key] for key in self.draft.selectedKeys()]
+        return [self.segmentsByKey[key] for key in self.presenter.draft.selectedKeys()]
 
     def isCancelMode(self):
         return self.primary.isCancelMode()
@@ -221,21 +223,12 @@ class TafEditor(BaseEditor):
 
     def updatePeriodButtons(self):
         """Prev/Reset follow the window the draft is on, not the click that moved it."""
-        self.primary.resetButton.setEnabled(self.draft.isBackdated())
-        self.primary.prevButton.setEnabled(self.draft.hasPrevious())
+        self.primary.resetButton.setEnabled(self.presenter.draft.isBackdated())
+        self.primary.prevButton.setEnabled(self.presenter.draft.hasPrevious())
 
     def applySelection(self):
         """Draw `draft.selected` into the checkboxes and the group widgets."""
         for checkbox, group in zip(self.primary.groupCheckboxs, self.groups):
-            selected = group.key in self.draft.selected
+            selected = group.key in self.presenter.draft.selected
             setChecked(checkbox, selected)
             group.setVisible(selected)
-
-    def compose(self):
-        """The draft composes itself against the settings as they are now.
-
-        The bulletin prefix is a setting, not a document fact: syncing it here
-        is what keeps a heading composed after a settings change current.
-        """
-        self.draft.bulletinNumber = self.conf.bulletinNumber
-        return self.draft.compose()

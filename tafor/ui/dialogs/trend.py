@@ -1,5 +1,5 @@
 from PyQt5.QtCore import QCoreApplication
-from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLayout
+from PyQt5.QtWidgets import QVBoxLayout, QLayout
 
 from tafor.core.taf import TrendDraft
 from tafor.ui.dialogs.base import BaseEditor
@@ -69,14 +69,12 @@ class TrendEditor(BaseEditor):
         self.setWindowTitle(QCoreApplication.translate('Editor', 'Encoding Trend Forecast'))
 
     def setupUi(self, pipeline):
-        window = QWidget(self)
-        layout = QVBoxLayout(window)
+        layout = QVBoxLayout(self)
         layout.setSizeConstraint(QLayout.SetFixedSize)
         layout.setSpacing(18)
         self.trend = TrendSegment(pipeline=pipeline, conf=self.conf, context=self.context)
         layout.addWidget(self.trend)
         self.addBottomBox(layout)
-        self.setLayout(layout)
 
         self.trend.metar.setStyleSheet(mutedStyle)
 

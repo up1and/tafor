@@ -3,6 +3,7 @@ import datetime
 import pytest
 
 from PyQt5.QtCore import QSignalBlocker
+from PyQt5.QtWidgets import QWidget
 
 from tafor.core.config import createConfig
 from tafor.core.repositories import MessageRepository, TafRepository
@@ -124,12 +125,20 @@ def editor30(qtbot, database):
 class TestTafEditor:
 
     def test_construct(self, editor, conf, context):
-        assert editor.primary.state is editor.draft.primary
-        assert all(g.state is editor.draft.groups[g.key] for g in editor.groups)
+        assert not hasattr(editor, 'draft')
+        assert not hasattr(editor, 'compose')
+        assert editor.primary.state is editor.presenter.draft.primary
+        assert all(g.state is editor.presenter.draft.groups[g.key] for g in editor.groups)
         assert editor.primary.state.icao == conf.airport
         assert editor.primary.state.spec == context.taf.spec
         assert len(editor.segments()) == 8
         assert editor.windowTitle()
+
+    def test_layout_has_no_orphan_child_widgets(self, editor):
+        layout = editor.layout()
+        laid_out = {layout.itemAt(i).widget() for i in range(layout.count())}
+        direct_widgets = {c for c in editor.children() if isinstance(c, QWidget)}
+        assert direct_widgets <= laid_out
 
     def test_normal_period(self, editor):
         primary = open_header(editor)
@@ -206,23 +215,23 @@ class TestTafEditor:
 
         checkbox.click()
         assert editor.becmg1.isVisibleTo(editor)
-        assert editor.draft.selectedKeys() == (('BECMG', 1),)
+        assert editor.presenter.draft.selectedKeys() == (('BECMG', 1),)
 
         checkbox.click()
         assert not editor.becmg1.isVisibleTo(editor)
-        assert editor.draft.selectedKeys() == ()
+        assert editor.presenter.draft.selectedKeys() == ()
 
     def test_the_change_group_cap_is_enforced(self, editor):
         primary = editor.primary
         for name in ('fmCheckbox', 'becmg1Checkbox', 'becmg2Checkbox', 'becmg3Checkbox', 'tempo1Checkbox'):
             getattr(primary, name).click()
-        assert len(editor.draft.selectedKeys()) == 5
+        assert len(editor.presenter.draft.selectedKeys()) == 5
 
         primary.tempo2Checkbox.click()
 
         # the sixth is refused, and populating puts the checkbox back
-        assert editor.draft.selectedKeys() == (('FM', 1), ('BECMG', 1), ('BECMG', 2), ('BECMG', 3),
-                                               ('TEMPO', 1))
+        assert editor.presenter.draft.selectedKeys() == (('FM', 1), ('BECMG', 1), ('BECMG', 2), ('BECMG', 3),
+                                                         ('TEMPO', 1))
         assert not primary.tempo2Checkbox.isChecked()
 
     def test_the_ordinal_comes_from_the_position_not_the_name(self, editor):
@@ -736,7 +745,7 @@ class TestTafApplyState:
         assert primary.state.period == ''
         assert primary.date.text() == '101200'   # the clock owns the date
 
-        editor.presenter.updateHeader(editor.draft.primary.modifier)
+        editor.presenter.updateHeader(editor.presenter.draft.primary.modifier)
 
         assert primary.period.text() == period
         assert primary.state.durations is not None
@@ -842,11 +851,11 @@ class TestTafPeriodClearsTheForm:
         primary.becmg1Checkbox.click()
         fill(editor.becmg1)
         widgets = read_widgets(editor.becmg1)
-        assert editor.draft.selectedKeys() == (('BECMG', 1),)
+        assert editor.presenter.draft.selectedKeys() == (('BECMG', 1),)
 
         primary.amd.click()
 
-        assert editor.draft.selectedKeys() == (('BECMG', 1),)
+        assert editor.presenter.draft.selectedKeys() == (('BECMG', 1),)
         assert read_widgets(editor.becmg1) == widgets
 
     def test_the_cancel_modifier_keeps_the_form_and_still_composes_cnl(self, editor):
@@ -906,12 +915,12 @@ class TestTafPeriodClearsTheForm:
         also reset the offset would silently turn the backdated report into
         today's.
         """
-        editor.draft.prev()
+        editor.presenter.draft.prev()
         primary = editor.primary
 
-        editor.presenter.updateHeader(editor.draft.primary.modifier)
+        editor.presenter.updateHeader(editor.presenter.draft.primary.modifier)
 
-        assert editor.draft.isBackdated()
+        assert editor.presenter.draft.isBackdated()
         assert primary.period.text()
         assert primary.state.period == primary.period.text()
 
@@ -1273,8 +1282,19 @@ class TestStage3Pipeline:
     def test_programmatic_group_checkbox_set_checked_does_not_toggle_draft(self, editor):
         editor.primary.becmg1Checkbox.setChecked(True)
 
-        assert editor.draft.selectedKeys() == ()
+        assert editor.presenter.draft.selectedKeys() == ()
         assert not editor.becmg1.isVisibleTo(editor)
+
+    def test_presenter_compose_reflects_updated_bulletin_number(self, editor, conf):
+        fill_without_temperature(editor)
+        previous = conf.bulletinNumber
+        conf.set('bulletinNumber', '99')
+        try:
+            message = editor.presenter.compose()
+        finally:
+            conf.set('bulletinNumber', previous)
+
+        assert message.heading.startswith('FT99 YUSO ')
 
     def test_switching_modifier_preserves_uncommitted_raw_input(self, editor, frozen_time):
         primary = open_header(editor)

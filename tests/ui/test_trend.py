@@ -2,6 +2,7 @@ import datetime
 
 import pytest
 from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QWidget
 
 from tafor.core.repositories import MessageRepository
 from tafor.ui.dialogs import TrendEditor, TrendSender
@@ -35,6 +36,12 @@ class TestTrendEditor:
     def test_construct(self, editor):
         assert editor.trend.state is editor.presenter.draft.state
         assert not editor.nextButton.isEnabled()
+
+    def test_layout_has_no_orphan_child_widgets(self, editor):
+        layout = editor.layout()
+        laid_out = {layout.itemAt(i).widget() for i in range(layout.count())}
+        direct_widgets = {c for c in editor.children() if isinstance(c, QWidget)}
+        assert direct_widgets <= laid_out
 
     def test_ctrl_enter_respects_the_next_button(self, editor, qtbot):
         # Ctrl+Enter is the keyboard form of Next, so it has to obey the same
