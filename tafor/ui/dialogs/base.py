@@ -57,6 +57,10 @@ class BaseEditor(QDialog):
         self.nextButton.clicked.connect(self.submitted)
         self.notificationArea = QLabel()
         self.notificationArea.setStyleSheet(mutedStyle)
+        self.notificationTimer = QTimer(self)
+        self.notificationTimer.setSingleShot(True)
+        self.notificationTimer.setInterval(10 * 1000)
+        self.notificationTimer.timeout.connect(self.notificationArea.clear)
         bottomLayout.addWidget(self.notificationArea)
         bottomLayout.addWidget(self.nextButton, 0, Qt.AlignRight|Qt.AlignBottom)
         self.bottomBox.setLayout(bottomLayout)
@@ -67,7 +71,7 @@ class BaseEditor(QDialog):
 
     def showNotification(self, message):
         self.notificationArea.setText(message)
-        QTimer.singleShot(10 * 1000, self.notificationArea.clear)
+        self.notificationTimer.start()
 
     def keyPressEvent(self, event):
         if event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_Return:

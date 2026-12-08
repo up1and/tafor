@@ -308,6 +308,19 @@ class TestTrendLoading:
         assert trend.period.text() == '2400'
         assert trend.state.period == '2400'
 
+    def test_show_notification_restarts_single_timer(self, editor, qtbot):
+        assert editor.notificationTimer.isSingleShot()
+        assert editor.notificationTimer.interval() == 10 * 1000
+
+        editor.notificationTimer.setInterval(300)
+        editor.showNotification('first')
+        qtbot.wait(180)
+        editor.showNotification('second')
+        qtbot.wait(180)
+
+        assert editor.notificationArea.text() == 'second'
+        qtbot.waitUntil(lambda: editor.notificationArea.text() == '', timeout=2000)
+
 
 if __name__ == '__main__':
     pytest.main()
