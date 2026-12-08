@@ -251,7 +251,10 @@ class NotificationCard(RecentCard):
         )
         self.markButton.hide()
         self.reminderButton.hide()
+        self.updateSign()
 
+    def updateSign(self):
+        """Sync the validation shield icon and visibility with the current model."""
         if self.model.validations['validation']:
             if self.model.validations['pass']:
                 icon = iconPath('protect.png')
@@ -260,8 +263,13 @@ class NotificationCard(RecentCard):
 
             shieldIcon = QPixmap(icon)
             self.signLabel.setPixmap(shieldIcon.scaled(24, 24, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.signLabel.show()
         else:
+            self.signLabel.clear()
             self.signLabel.hide()
+
+    def refresh(self):
+        self.updateSign()
 
     def timeStamp(self, now=None):
         return timeAgo(self.model.created, now or utcnow())
@@ -272,6 +280,9 @@ class NotificationCard(RecentCard):
             html = '<p style="color: grey"># {}</p>'.format('<br/># '.join(self.model.validations['tips']))
             self.tip.setText(html)
             self.tip.show()
+        else:
+            self.tip.clear()
+            self.tip.hide()
 
     def tick(self, now, expiryMinutes):
         """Refresh the relative timestamp; returns True on the transition to expired."""

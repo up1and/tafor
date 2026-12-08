@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from PyQt5.QtCore import QEvent, QObject, QUrl, pyqtSignal
-from PyQt5.QtGui import QImage
+from PyQt5.QtCore import QEvent, QObject, QUrl, Qt, pyqtSignal
+from PyQt5.QtGui import QImage, QPixmap
 from PyQt5.QtWidgets import QMessageBox, QSizePolicy, QSystemTrayIcon
 
 from tafor import __version__
@@ -99,9 +99,14 @@ def cardModel(uuid, type='FT', created=None, **kwargs):
         **kwargs)
 
 
-def notificationModel(expired=False):
+def notificationModel(expired=False, html='<p>METAR</p>', tips=None, passed=True, validation=False):
     delta = datetime.timedelta(minutes=20) if expired else datetime.timedelta(minutes=1)
-    validations = {'html': '<p>METAR</p>', 'tips': [], 'pass': True, 'validation': False}
+    validations = {
+        'html': html,
+        'tips': [] if tips is None else list(tips),
+        'pass': passed,
+        'validation': validation,
+    }
     return NotificationModel(
         created=datetime.datetime.utcnow() - delta,
         validations=validations)
@@ -297,6 +302,41 @@ class TestRecentBoard:
         assert board.cardLayout.count() == 1
         card = board.cards[None]
         assert card.expired is False
+
+    def test_notification_reuse_updates_sign_label(self, board):
+        def expectedImage(name):
+            return QPixmap(iconPath(name)).scaled(24, 24, Qt.KeepAspectRatio, Qt.SmoothTransformation).toImage()
+
+        board.sync([notificationModel(validation=False)])
+        card = board.cards[None]
+        assert card.signLabel.isHidden()
+        assert card.signLabel.pixmap() is None or card.signLabel.pixmap().isNull()
+
+        board.sync([notificationModel(validation=True, passed=True)])
+        assert board.cards[None] is card
+        assert not card.signLabel.isHidden()
+        assert card.signLabel.pixmap().toImage() == expectedImage('protect.png')
+
+        board.sync([notificationModel(validation=True, passed=False)])
+        assert board.cards[None] is card
+        assert not card.signLabel.isHidden()
+        assert card.signLabel.pixmap().toImage() == expectedImage('warning-shield.png')
+
+        board.sync([notificationModel(validation=False)])
+        assert board.cards[None] is card
+        assert card.signLabel.isHidden()
+        assert card.signLabel.pixmap() is None or card.signLabel.pixmap().isNull()
+
+    def test_notification_reuse_clears_and_hides_stale_tips(self, board):
+        board.sync([notificationModel(tips=['Check visibility'])])
+        card = board.cards[None]
+        assert not card.tip.isHidden()
+        assert 'Check visibility' in card.tip.text()
+
+        board.sync([notificationModel(tips=[])])
+        assert board.cards[None] is card
+        assert card.tip.isHidden()
+        assert card.tip.text() == ''
 
     def test_set_reminder_enabled(self, board):
         board.sync([cardModel('s', 'WS')])
