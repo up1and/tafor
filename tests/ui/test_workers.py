@@ -358,12 +358,12 @@ class TestTransmissionQueue:
 
     def test_serializes_and_generates_at_dispatch_time(self, qtbot, conf):
         queue, calls = self.makeQueue(conf)
-        conf.set('channelSequenceNumber', '1')
+        conf.set('channelSequenceNumber', 1)
 
         # The settle callback mirrors the presenter: the sequence number is
         # written back before the queue generates the next telegraph
         first = self.makeJob(conf=conf, settle=lambda j, e: conf.set(
-            'channelSequenceNumber', str(j.telegraph.number)))
+            'channelSequenceNumber', j.telegraph.number))
         second = self.makeJob(conf=conf, settle=lambda j, e: None)
         queue.submit(first)
         queue.submit(second)
@@ -381,19 +381,19 @@ class TestTransmissionQueue:
 
     def test_the_queue_rolls_over_before_it_allocates(self, qtbot, conf, frozen_time, time_machine):
         time_machine.move_to(frozen_time)
-        conf.set('channelSequenceNumber', '1')
-        conf.set('fileSequenceNumber', '1')
+        conf.set('channelSequenceNumber', 1)
+        conf.set('fileSequenceNumber', 1)
         conf.set('sequenceDate', '')
         queue, calls = self.makeQueue(conf)
 
         def advance(job, error):
-            conf.set(counterKey(job.protocol), str(job.telegraph.number))
+            conf.set(counterKey(job.protocol), job.telegraph.number)
 
         try:
             first = self.makeJob(conf=conf, settle=advance)
             queue.submit(first)
             queue.finish('')
-            assert conf.get('channelSequenceNumber') == '2'
+            assert conf.get('channelSequenceNumber') == 2
 
             # A new UTC day resets the counters before the next dispatch reads them
             time_machine.move_to(frozen_time + datetime.timedelta(days=1))
@@ -403,10 +403,10 @@ class TestTransmissionQueue:
             assert second.telegraph.number == 2
             assert 'ZCZC YMC0001' in calls[1]['text']
             queue.finish('')
-            assert conf.get('channelSequenceNumber') == '2'
+            assert conf.get('channelSequenceNumber') == 2
         finally:
-            conf.set('channelSequenceNumber', '1')
-            conf.set('fileSequenceNumber', '1')
+            conf.set('channelSequenceNumber', 1)
+            conf.set('fileSequenceNumber', 1)
             conf.set('sequenceDate', '')
 
     def test_generation_failure_settles_and_continues(self, qtbot, conf):
@@ -457,7 +457,7 @@ class TestTransmissionQueue:
     def test_ftp_dispatch_carries_channel_params(self, qtbot, conf, monkeypatch):
         queue, calls = self.makeQueue(conf)
         monkeypatch.setattr(conf, 'communicationProtocol', 'ftp')
-        conf.set('fileSequenceNumber', '1')
+        conf.set('fileSequenceNumber', 1)
 
         message = SimpleNamespace(
             text='TAF YUSO=', category='TAF', heading='FTZJ41 ZJHK 211400',

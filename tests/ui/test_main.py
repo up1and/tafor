@@ -1803,6 +1803,19 @@ class TestMainWindow:
         assert window.removeLicenseAction.isVisible() is False
         assert window.enterLicenseAction.isVisible() is True
 
+    def test_reload_required_updates_license_menu(self, window, monkeypatch):
+        monkeypatch.setattr(window.licenseEditor, 'isRegistered', lambda: True)
+        window.conf.reloadRequired.emit()
+
+        assert window.removeLicenseAction.isVisible() is True
+        assert window.enterLicenseAction.isVisible() is False
+
+        monkeypatch.setattr(window.licenseEditor, 'isRegistered', lambda: False)
+        window.conf.reloadRequired.emit()
+
+        assert window.removeLicenseAction.isVisible() is False
+        assert window.enterLicenseAction.isVisible() is True
+
     def test_upgrade_check_starts_once_when_triggered(self, monkeypatch):
         pool = FakePool()
         window = MainWindow(

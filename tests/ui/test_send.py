@@ -33,15 +33,15 @@ def spySignals(sender):
 def resetSequence(conf):
     """conf is session-scoped: restore the transport settings after each test."""
     protocol = conf.communicationProtocol
-    conf.set('channelSequenceNumber', '1')
-    conf.set('fileSequenceNumber', '1')
+    conf.set('channelSequenceNumber', 1)
+    conf.set('fileSequenceNumber', 1)
     conf.set('sequenceDate', '')
 
     yield
 
     conf.set('communicationProtocol', protocol)
-    conf.set('channelSequenceNumber', '1')
-    conf.set('fileSequenceNumber', '1')
+    conf.set('channelSequenceNumber', 1)
+    conf.set('fileSequenceNumber', 1)
     conf.set('sequenceDate', '')
 
 
@@ -158,7 +158,7 @@ class TestNewMessageSend:
         # Persisted message + sequence number advanced
         assert message.raw and message.protocol == 'aftn'
         assert message.id is not None
-        assert sender.conf.get('channelSequenceNumber') == '2'
+        assert sender.conf.get('channelSequenceNumber') == 2
 
     def test_settlement_uses_the_dispatched_protocol(self, sender, transmission, answers, read_fixture, conf):
         message = makeTaf(read_fixture)
@@ -170,8 +170,8 @@ class TestNewMessageSend:
         transmission.finish('')
 
         assert message.protocol == 'aftn'
-        assert conf.get('channelSequenceNumber') == '2'
-        assert conf.get('fileSequenceNumber') == '1'
+        assert conf.get('channelSequenceNumber') == 2
+        assert conf.get('fileSequenceNumber') == 1
         assert sender.rawGroup.title() == 'Data has been sent to the serial port'
 
     def test_settlement_uses_the_dispatched_file_channel(self, sender, transmission, answers, read_fixture, conf):
@@ -187,8 +187,8 @@ class TestNewMessageSend:
         transmission.finish('')
 
         assert message.protocol == 'ftp'
-        assert conf.get('fileSequenceNumber') == '2'
-        assert conf.get('channelSequenceNumber') == '1'
+        assert conf.get('fileSequenceNumber') == 2
+        assert conf.get('channelSequenceNumber') == 1
         assert sender.rawGroup.title() == 'File has been uploaded to the host'
 
     def test_settlement_across_midnight_does_not_advance_the_new_days_counter(
@@ -206,8 +206,8 @@ class TestNewMessageSend:
 
         # Archived, but its number belongs to the previous day's series
         assert message.id is not None
-        assert conf.get('channelSequenceNumber') == '1'
-        assert conf.get('fileSequenceNumber') == '1'
+        assert conf.get('channelSequenceNumber') == 1
+        assert conf.get('fileSequenceNumber') == 1
 
     def test_send_failure_then_resend(self, sender, transmission, answers, read_fixture):
         received = spySignals(sender)
@@ -225,7 +225,7 @@ class TestNewMessageSend:
         assert not sender.sendButton.isVisibleTo(sender)
         assert sender.resendButton.isVisibleTo(sender)
         assert message.raw and message.id is not None
-        assert sender.conf.get('channelSequenceNumber') == '1'
+        assert sender.conf.get('channelSequenceNumber') == 1
 
         # Resending is the same entry point; success returns to the sent display
         message.created = datetime.datetime.utcnow() - datetime.timedelta(minutes=5)
@@ -235,7 +235,7 @@ class TestNewMessageSend:
         assert received == ['saved', 'saved']
         assert sender.rawGroup.title() == 'Data has been sent to the serial port'
         assert not sender.resendButton.isVisibleTo(sender)
-        assert sender.conf.get('channelSequenceNumber') == '2'
+        assert sender.conf.get('channelSequenceNumber') == 2
         assert message.created > datetime.datetime.utcnow() - datetime.timedelta(seconds=10)
 
         sender.cancel()
@@ -271,7 +271,7 @@ class TestNewMessageSend:
         assert not sender.resendButton.isVisibleTo(sender)
         # License before submit: a refused message is never archived
         assert message.id is None
-        assert sender.conf.get('channelSequenceNumber') == '1'
+        assert sender.conf.get('channelSequenceNumber') == 1
 
     def test_receive_twice_without_clear(self, sender, transmission, answers, read_fixture):
         sender.receive(makeTaf(read_fixture))
@@ -336,7 +336,7 @@ class TestNewMessageSend:
         transmission.finish('')
 
         assert message.id is not None
-        assert conf.get('channelSequenceNumber') == '2'
+        assert conf.get('channelSequenceNumber') == 2
 
 
 class TestReviewMessage:
@@ -370,7 +370,7 @@ class TestReviewMessage:
         transmission.finish('')
 
         assert message.created > created
-        assert sender.conf.get('channelSequenceNumber') == '2'
+        assert sender.conf.get('channelSequenceNumber') == 2
         assert sender.rawGroup.title() == 'Data has been sent to the serial port'
 
     def test_cancel_without_resend_is_silent(self, sender, read_fixture):

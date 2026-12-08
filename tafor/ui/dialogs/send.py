@@ -444,7 +444,7 @@ class SenderPresenter:
         if job.telegraph.generated.date() != utcnow().date():
             return
 
-        self.conf.set(counterKey(job.protocol), str(job.telegraph.number))
+        self.conf.set(counterKey(job.protocol), job.telegraph.number)
 
     def updateReminder(self, message):
         if message.category in ('SIGMET', 'AIRMET'):

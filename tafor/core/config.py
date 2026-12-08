@@ -6,23 +6,44 @@ from tafor.core.utils.units import UnitSystem
 
 logger = logging.getLogger('tafor.config')
 
-def validateFirBoundary(value):
+
+def coerce(value, default):
+    """Coerce ``value`` to the type of ``default``."""
+    if default is None or type(value) is type(default):
+        return value
+    if value is None:
+        raise ValueError('None is not a valid value')
+    if isinstance(default, bool):
+        return str(value).lower() in ('true', 't', 'yes', 'y', '1', 'on')
+    if isinstance(default, int):
+        if isinstance(value, (bool, float)):
+            raise ValueError(f'Invalid integer value: {value!r}')
+        return int(value)
+    if isinstance(default, str):
+        return str(value)
+    if isinstance(default, (list, dict)):
+        if isinstance(value, str):
+            value = json.loads(value)
+        if not isinstance(value, type(default)):
+            raise ValueError(f'Expected {type(default).__name__}, got {type(value).__name__}')
+        return value
+    return value
+
+
+def validateFirBoundary(boundaries):
+    if not boundaries:
+        return True
     from shapely.geometry import Polygon
     try:
-        boundaries = value if isinstance(value, list) else json.loads(value)
-        if not boundaries:
-            return isinstance(boundaries, list)
         boundary = Polygon(boundaries)
         return boundary.is_valid and not boundary.is_empty
     except (ValueError, TypeError):
         return False
 
+
 def validateVolume(value):
     """A volume is one of the slider's 100 steps, 0 to 99."""
-    try:
-        return 0 <= int(value) <= 99
-    except (TypeError, ValueError):
-        return False
+    return 0 <= value <= 99
 
 class ConfigItem:
     """Descriptor for configuration items"""
@@ -40,24 +61,20 @@ class ConfigItem:
         return instance.manager.get(self.key, self.default)
     
     def validate(self, value):
-        if self.validator and not self.validator(value):
+        try:
+            typed = coerce(value, self.default)
+        except (TypeError, ValueError, json.JSONDecodeError) as e:
+            raise ValueError(f'Invalid value for {self.key}: {value}') from e
+        if self.validator and not self.validator(typed):
             raise ValueError(f'Invalid value for {self.key}: {value}')
+        return typed
 
     def __set__(self, instance, value):
-        self.validate(value)
-
+        typed = self.validate(value)
         currentValue = instance.manager.get(self.key, self.default)
+        stored = json.dumps(typed) if isinstance(self.default, (list, dict)) else typed
 
-        # Structured items persist as JSON text and are parsed on read, so a
-        # JSON string input is parsed before comparing and broadcasting
-        typed = value
-        if type(value) != type(currentValue) and isinstance(currentValue, (list, dict)):
-            try:
-                typed = json.loads(value)
-            except (json.JSONDecodeError, TypeError):
-                logger.warning(f'Invalid JSON for {self.key}, keeping raw value: {value!r}')
-
-        instance.manager.set(self.key, value)
+        instance.manager.set(self.key, stored)
 
         if currentValue != typed:
             instance.manager.forwardChange(self.key, typed, self.scope)
@@ -132,7 +149,7 @@ class Config:
     airport = ConfigItem(
         'Message/Airport',
         default='YUSO',
-        scope='reload',
+        scope='restart',
         groups=['taf', 'sigmet']
     )
     bulletinNumber = ConfigItem(
@@ -171,8 +188,9 @@ class Config:
     )
     baudrate = ConfigItem(
         'Communication/SerialBaudrate',
-        default='9600',
-        groups=['core']
+        default=9600,
+        groups=['core'],
+        validator=lambda v: v >= 1
     )
     parity = ConfigItem(
         'Communication/SerialParity',
@@ -198,18 +216,21 @@ class Config:
     )
     channelSequenceNumber = ConfigItem(
         'Communication/ChannelSequenceNumber',
-        default='1',
-        groups=['core']
+        default=1,
+        groups=['core'],
+        validator=lambda v: v >= 0
     )
     channelSequenceLength = ConfigItem(
         'Communication/ChannelSequenceLength',
-        default='4',
+        default=4,
         scope='reload',
-        groups=['core']
+        groups=['core'],
+        validator=lambda v: v in (3, 4, 5)
     )
     fileSequenceNumber = ConfigItem(
         'Communication/FileSequenceNumber',
-        default='1'
+        default=1,
+        validator=lambda v: v >= 0
     )
     sequenceDate = ConfigItem(
         'Communication/SequenceDate',
@@ -217,9 +238,10 @@ class Config:
     )
     maxSendAddress = ConfigItem(
         'Communication/MaxSendAddress',
-        default='10',
+        default=10,
         scope='reload',
-        groups=['core']
+        groups=['core'],
+        validator=lambda v: v >= 1
     )
     originatorAddress = ConfigItem(
         'Communication/OriginatorAddress',
@@ -272,7 +294,8 @@ class Config:
     # Monitoring configuration
     delayMinutes = ConfigItem(
         'Monitor/DelayMinutes',
-        default='5'
+        default=5,
+        validator=lambda v: v >= 0
     )
     alarmVolume = ConfigItem(
         'Monitor/AlarmVolume',
@@ -324,7 +347,7 @@ class Config:
     license = ConfigItem('License')
     unit = ConfigItem('General/Unit', default='metric', scope='restart')
     codec = ConfigItem('Communication/Codec', default='ASCII')
-    remindSnoozeMinutes = ConfigItem('Monitor/RemindSnoozeMinutes', default=5)
+    remindSnoozeMinutes = ConfigItem('Monitor/RemindSnoozeMinutes', default=5, validator=lambda v: v >= 1)
 
     @property
     def units(self):
@@ -343,25 +366,10 @@ class ConfigManager:
         value = self.settings.value(key)
         if value is None:
             return default
-        
-        # Convert the value to the type of the default value
-        if default is not None and type(default) != type(value):
-            if isinstance(default, bool):
-                return str(value).lower() in ('true', 't', 'yes', 'y', '1', 'on')
-            
-            if isinstance(default, int):
-                return int(value)
-            
-            if isinstance(default, str):
-                return str(value)
-            
-            if isinstance(default, (list, dict)):
-                try:
-                    return json.loads(value)
-                except json.JSONDecodeError:
-                    return default
-
-        return value
+        try:
+            return coerce(value, default)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return default
     
     def set(self, key, value):
         """Set configuration value"""
@@ -446,8 +454,10 @@ class ConfigRegistry(Config):
             groupsToCheck = {'core', name}
 
         for attr, item in self:
-            if groupsToCheck & item.groups and not getattr(self, attr):
-                return False
+            if groupsToCheck & item.groups:
+                value = getattr(self, attr)
+                if value is None or (isinstance(value, (str, list, dict)) and not value):
+                    return False
         return True
 
 

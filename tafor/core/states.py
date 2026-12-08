@@ -554,8 +554,8 @@ class SequenceService:
         return True
 
     def reset(self):
-        self.conf.channelSequenceNumber = '1'
-        self.conf.fileSequenceNumber = '1'
+        self.conf.channelSequenceNumber = 1
+        self.conf.fileSequenceNumber = 1
         self.conf.sequenceDate = utcnow().date().isoformat()
 
 

@@ -98,17 +98,17 @@ class TestSetting:
         setting.resetNumberButton.click()
 
         assert setting.channelSequenceNumber.text() == '1'
-        assert conf.channelSequenceNumber == '1'
+        assert conf.channelSequenceNumber == 1
 
     def test_saving_settings_does_not_rewind_an_advanced_sequence(self, setting, conf):
         # The dialog loaded 1; a transmission settled while it was open and
         # advanced the runtime counter. Saving another setting must not put
         # the stale control value back.
-        conf.set('channelSequenceNumber', '9')
+        conf.set('channelSequenceNumber', 9)
 
         setting.save()
 
-        assert conf.channelSequenceNumber == '9'
+        assert conf.channelSequenceNumber == 9
 
     def test_an_explicitly_edited_sequence_is_saved(self, setting, conf, qtbot):
         setting.channelSequenceNumber.clear()
@@ -116,19 +116,19 @@ class TestSetting:
 
         setting.save()
 
-        assert conf.channelSequenceNumber == '7'
+        assert conf.channelSequenceNumber == 7
 
     def test_showing_after_midnight_rolls_the_counters(
             self, qtbot, conf, frozen_time, time_machine):
         sequence = SequenceService(conf)
         dialog = SettingDialog(None, conf, sequence, WorkerPool())
         qtbot.addWidget(dialog)
-        conf.set('channelSequenceNumber', '9')
+        conf.set('channelSequenceNumber', 9)
 
         time_machine.move_to(frozen_time + datetime.timedelta(days=1))
         dialog.show()
 
-        assert conf.channelSequenceNumber == '1'
+        assert conf.channelSequenceNumber == 1
         assert dialog.channelSequenceNumber.text() == '1'
 
     def test_weather(self, setting):
@@ -191,6 +191,48 @@ class TestSetting:
         assert conf.airport == 'YUDD'
         assert setting.airport.text() == 'YUDD'
         assert conf.debugMode is True
+
+    def test_numeric_and_combo_bindings_save_and_reject_invalid_values(self, setting, conf, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(QMessageBox, 'warning', lambda *args, **kwargs: warnings.append(args))
+
+        setting.channelSequenceLength.setCurrentText('3')
+        setting.tafSpecification.setCurrentIndex(2)
+        setting.baudrate.setText('115200')
+        assert setting.save() is True
+        assert conf.channelSequenceLength == 3
+        assert conf.tafSpec == 2
+        assert conf.baudrate == 115200
+        assert warnings == []
+
+        setting.baudrate.setText('')
+        setting.maxSendAddress.setText('0')
+        assert setting.save() is False
+        assert len(warnings) == 1
+        assert conf.baudrate == 115200
+        assert conf.maxSendAddress == 21
+
+    def test_list_settings_persist_as_json_via_save_and_import(self, setting, conf, tmpdir):
+        setting.weather.setText('SQ')
+        setting.addWeather('weather')
+        assert setting.save() is True
+
+        raw_weather = conf.manager.settings.value('Message/Weather')
+        assert isinstance(raw_weather, str)
+        assert 'SQ' in conf.weatherList
+
+        file = tmpdir.join('lists.json')
+        file.write(json.dumps({
+            'weatherList': ['FG', 'HZ'],
+            'firBoundary': [[0, 0], [1, 0], [1, 1], [0, 1]],
+        }))
+        setting.importPath.setText(str(file))
+        setting.importConf()
+
+        assert isinstance(conf.manager.settings.value('Message/Weather'), str)
+        assert isinstance(conf.manager.settings.value('Layer/FIRBoundary'), str)
+        assert conf.weatherList == ['FG', 'HZ']
+        assert conf.firBoundary == [[0, 0], [1, 0], [1, 1], [0, 1]]
 
     def test_filedialog(self, setting, monkeypatch, tmpdir):
         export = tmpdir.join('export.json')
@@ -299,8 +341,8 @@ class TestSetting:
         reloaded = []
         conf.reloadRequired.connect(lambda: reloaded.append(True))
 
-        conf.set('channelSequenceNumber', '2')
-        conf.set('fileSequenceNumber', '2')
+        conf.set('channelSequenceNumber', 2)
+        conf.set('fileSequenceNumber', 2)
         setting.alarmVolume.setValue(45)
 
         assert setting.save() is True
@@ -330,8 +372,8 @@ class TestSetting:
         assert len(warnings) == 1
         assert conf.airport == 'YUSO'
         assert conf.channel == 'YMC'
-        assert conf.baudrate == '2400'
-        assert conf.channelSequenceNumber == '1'
+        assert conf.baudrate == 2400
+        assert conf.channelSequenceNumber == 1
         assert autoStart.calls == []
         assert setting.channelSequenceNumber.isModified() is True
         assert reloaded == []
@@ -372,7 +414,11 @@ class TestSetting:
 
     def test_import_is_atomic_when_validation_fails(self, setting, conf, tmpdir):
         reloaded = []
+        restarted = []
+        messages = []
         conf.reloadRequired.connect(lambda: reloaded.append(True))
+        conf.restartRequired.connect(lambda: restarted.append(True))
+        setting.statusMessage.connect(lambda text, timeout: messages.append(text))
 
         file = tmpdir.join('bad_import.json')
         file.write(json.dumps({
@@ -383,10 +429,64 @@ class TestSetting:
 
         setting.importConf()
 
+        assert messages == []
         assert conf.airport == 'YUSO'
         assert setting.airport.text() == 'YUSO'
         conf.emit()
         assert reloaded == []
+        assert restarted == []
+
+    def test_import_filters_disallowed_keys_and_ignores_bad_input(self, setting, conf, tmpdir):
+        messages = []
+        setting.statusMessage.connect(lambda text, timeout: messages.append(text))
+
+        # Disallowed runtime / license fields are ignored when mixed with valid settings
+        file = tmpdir.join('mixed.json')
+        file.write(json.dumps({
+            'airport': 'ZJHK',
+            'license': 'hijacked',
+            'sigmetEnabled': False,
+            'fileSequenceNumber': 999,
+            'sequenceDate': '1999-01-01',
+            'authToken': 'hijacked-token',
+            'channelSequenceNumber': 999,
+            'unknownKey': 'ignored',
+        }))
+        setting.importPath.setText(str(file))
+        setting.importConf()
+
+        assert len(messages) == 1
+        assert conf.airport == 'ZJHK'
+        assert conf.license != 'hijacked'
+        assert conf.sigmetEnabled is True
+        assert conf.fileSequenceNumber == 1
+        assert conf.authToken != 'hijacked-token'
+        assert conf.channelSequenceNumber == 1
+
+        # Non-dict JSON, disallowed-only JSON, missing file, and empty path do not apply or emit status
+        list_file = tmpdir.join('list.json')
+        list_file.write(json.dumps(['not', 'a', 'dict']))
+        only_bad = tmpdir.join('only_bad.json')
+        only_bad.write(json.dumps({'license': 'x', 'authToken': 'y'}))
+
+        for path in ('', str(list_file), str(only_bad), str(tmpdir.join('missing.json'))):
+            setting.importPath.setText(path)
+            setting.importConf()
+
+        assert len(messages) == 1
+        assert conf.airport == 'ZJHK'
+
+    def test_export_ignores_empty_or_unwritable_path(self, setting, tmpdir):
+        messages = []
+        setting.statusMessage.connect(lambda text, timeout: messages.append(text))
+
+        setting.exportPath.setText('')
+        setting.exportConf()
+
+        setting.exportPath.setText(str(tmpdir))
+        setting.exportConf()
+
+        assert messages == []
 
 
 class TestSettingWorkers:

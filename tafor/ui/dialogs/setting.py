@@ -131,10 +131,15 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             )
 
     def setupValidators(self):
-        self.baudrate.setValidator(QIntValidator(self.baudrate))
-        self.channelSequenceNumber.setValidator(QIntValidator(self.channelSequenceNumber))
-        self.maxSendAddress.setValidator(QIntValidator(self.maxSendAddress))
-        self.delayMinutes.setValidator(QIntValidator(self.delayMinutes))
+        for widget, bottom in (
+            (self.baudrate, 1),
+            (self.channelSequenceNumber, 0),
+            (self.maxSendAddress, 1),
+            (self.delayMinutes, 0),
+        ):
+            validator = QIntValidator(widget)
+            validator.setBottom(bottom)
+            widget.setValidator(validator)
 
     def resetChannelNumber(self):
         """Reset the sequence numbers to one"""
@@ -251,6 +256,10 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             'firBoundary': self.firBoundary,
         }
 
+    def transferableKeys(self):
+        excluded = {'authToken', 'channelSequenceNumber'}
+        return [attr for attr in self.bindings() if attr not in excluded]
+
     def accept(self):
         if self.save():
             super().accept()
@@ -263,9 +272,10 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             # the dialog and the reset button clear QLineEdit's modified flag.
             if attr == 'channelSequenceNumber' and not control.isModified():
                 continue
+            if attr == 'authToken':
+                continue
 
-            config = getattr(type(self.conf), attr)
-            values[attr] = self.getValue(config.default, control)
+            values[attr] = self.getValue(control)
 
         invalid = self.conf.validate(values)
         if invalid:
@@ -313,7 +323,7 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
 
     def bindValue(self, value, control):
         if isinstance(control, QLineEdit):
-            control.setText(value)
+            control.setText('' if value is None else str(value))
 
         if isinstance(control, (QCheckBox, QGroupBox)):
             control.setChecked(value)
@@ -329,14 +339,17 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             control.addItems(value)
 
         if isinstance(control, QComboBox):
-            index = value if isinstance(value, int) else control.findText(value, Qt.MatchFixedString)
+            if control in (self.interfaceScaling, self.tafSpecification):
+                index = value if 0 <= value < control.count() else 0
+            else:
+                index = control.findText(str(value), Qt.MatchFixedString)
             control.setCurrentIndex(index)
 
         if isinstance(control, QSlider):
             with QSignalBlocker(control):
                 control.setValue(value)
 
-    def getValue(self, default, control):
+    def getValue(self, control):
         if isinstance(control, QLineEdit):
             return control.text()
 
@@ -347,42 +360,53 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             return control.toPlainText()
 
         if isinstance(control, QListWidget):
-            items = [control.item(i).text() for i in range(control.count())]
-            return json.dumps(items)
+            return [control.item(i).text() for i in range(control.count())]
 
         if isinstance(control, QComboBox):
-            if isinstance(default, int):
+            if control in (self.interfaceScaling, self.tafSpecification):
                 return control.currentIndex()
-            else:
-                return control.currentText()
+            return control.currentText()
 
         if isinstance(control, QSlider):
             return control.value()
 
     def exportConf(self):
-        filename = self.exportPath.text()
+        filename = self.exportPath.text().strip()
+        if not filename:
+            return
+
         try:
-            excluded = {'authToken', 'channelSequenceNumber'}
-            data = {attr: self.conf.get(attr) for attr in self.bindings() if attr not in excluded}
-            with open(filename, 'w') as file:
+            data = {attr: self.conf.get(attr) for attr in self.transferableKeys()}
+            with open(filename, 'w', encoding='utf-8') as file:
                 json.dump(data, file)
 
             self.statusMessage.emit(QCoreApplication.translate('Settings', 'Configuration has been exported'), 5000)
         except Exception as e:
-            logger.error('Export configuration file failed, {}'.format(e))
+            logger.error('Export configuration file failed, %s', e)
 
     def importConf(self):
-        filename = self.importPath.text()
+        filename = self.importPath.text().strip()
+        if not filename:
+            return
+
         try:
-            with open(filename) as file:
+            with open(filename, encoding='utf-8') as file:
                 data = json.load(file)
 
-            self.conf.apply(data)
+            if not isinstance(data, dict):
+                raise ValueError('Configuration file must contain a JSON object')
+
+            allowed = set(self.transferableKeys())
+            filtered = {attr: value for attr, value in data.items() if attr in allowed}
+            if not filtered:
+                raise ValueError('No valid configuration items found in file')
+
+            self.conf.apply(filtered)
             self.conf.emit()
             self.load()
             self.statusMessage.emit(QCoreApplication.translate('Settings', 'Configuration has been imported'), 5000)
         except Exception as e:
-            logger.error('Import configuration file failed, {}'.format(e), exc_info=True)
+            logger.error('Import configuration file failed, %s', e, exc_info=True)
 
     def openFile(self):
         title = QCoreApplication.translate('Settings', 'Open Configuration File')

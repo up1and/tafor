@@ -110,9 +110,11 @@ def test_set_json_string_broadcasts_typed_value():
 def test_set_invalid_json_keeps_raw_value_without_raising():
     conf = makeConf()
 
-    conf.weatherList = 'not-a-json'
+    with pytest.raises(ValueError):
+        conf.weatherList = 'not-a-json'
 
-    # the raw text is stored; read-back falls back to the default list
+    # corrupt raw text already in settings falls back to the default list on read
+    conf.manager.set('Message/Weather', 'not-a-json')
     assert conf.weatherList == []
 
 
@@ -182,7 +184,8 @@ def test_an_ungrouped_item_cannot_block_completeness():
     conf.originatorAddress = 'YUSOYYXX'
     conf.bulletinNumber = 'B001'
     conf.tafAddress = 'YUSO3001'
-    conf.fileSequenceNumber = ''
+    conf.sequenceDate = ''
+    conf.channelSequenceNumber = 0
 
     assert conf.checkCompleteness('taf') is True
 
@@ -226,8 +229,8 @@ def test_sequence_numbers_have_immediate_scope_and_do_not_trigger_reload():
     assert items['sequenceDate'].scope == 'immediate'
     assert items['sequenceDate'].groups == frozenset()
 
-    conf.channelSequenceNumber = '2'
-    conf.fileSequenceNumber = '3'
+    conf.channelSequenceNumber = 2
+    conf.fileSequenceNumber = 3
     conf.sequenceDate = '2026-06-10'
     conf.alarmVolume = 50
     conf.emit()
@@ -311,3 +314,69 @@ def test_apply_rejects_unknown_attribute_without_partial_writes():
     assert conf.airport == 'YUSO'
     conf.emit()
     assert reloaded == []
+
+
+def test_airport_change_requires_restart():
+    conf = makeConf()
+    items = dict(conf)
+    assert items['airport'].scope == 'restart'
+
+
+def test_numeric_defaults_and_validators():
+    conf = makeConf()
+
+    assert isinstance(conf.baudrate, int) and conf.baudrate == 9600
+    assert isinstance(conf.channelSequenceNumber, int) and conf.channelSequenceNumber == 1
+    assert isinstance(conf.fileSequenceNumber, int) and conf.fileSequenceNumber == 1
+    assert isinstance(conf.channelSequenceLength, int) and conf.channelSequenceLength == 4
+    assert isinstance(conf.maxSendAddress, int) and conf.maxSendAddress == 10
+    assert isinstance(conf.delayMinutes, int) and conf.delayMinutes == 5
+    assert isinstance(conf.remindSnoozeMinutes, int) and conf.remindSnoozeMinutes == 5
+
+    # Sequence counters and delayMinutes allow 0 (rollover / zero delay)
+    conf.channelSequenceNumber = 0
+    conf.fileSequenceNumber = 0
+    conf.delayMinutes = 0
+    assert conf.channelSequenceNumber == 0
+    assert conf.fileSequenceNumber == 0
+    assert conf.delayMinutes == 0
+
+    conf.channelSequenceLength = '3'
+    assert conf.channelSequenceLength == 3
+
+    for attr, bad in [
+        ('baudrate', 0),
+        ('baudrate', ''),
+        ('baudrate', True),
+        ('channelSequenceNumber', -1),
+        ('fileSequenceNumber', -1),
+        ('channelSequenceLength', 6),
+        ('maxSendAddress', 0),
+        ('delayMinutes', -1),
+        ('remindSnoozeMinutes', 0),
+        ('weatherList', 'not-a-json'),
+        ('weatherWithIntensityList', '{"RA": 1}'),
+    ]:
+        with pytest.raises(ValueError):
+            conf.set(attr, bad)
+
+
+def test_list_items_persist_as_json_strings():
+    conf = makeConf()
+
+    conf.weatherList = ['FG', 'BR']
+    assert conf.manager.settings.value('Message/Weather') == '["FG", "BR"]'
+    assert conf.weatherList == ['FG', 'BR']
+
+    conf.firBoundary = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    assert isinstance(conf.manager.settings.value('Layer/FIRBoundary'), str)
+    assert conf.firBoundary == [[0, 0], [1, 0], [1, 1], [0, 1]]
+
+
+def test_corrupt_int_value_in_settings_falls_back_to_default():
+    conf = makeConf()
+    conf.manager.set('Communication/SerialBaudrate', '')
+    assert conf.baudrate == 9600
+
+    conf.manager.set('Communication/SerialBaudrate', True)
+    assert conf.baudrate == 9600

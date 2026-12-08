@@ -30,40 +30,40 @@ def sequence(conf, frozen_time):
     conf.set('sequenceDate', '')
     service = SequenceService(conf)
     yield service
-    conf.set('channelSequenceNumber', '1')
-    conf.set('fileSequenceNumber', '1')
+    conf.set('channelSequenceNumber', 1)
+    conf.set('fileSequenceNumber', 1)
     conf.set('sequenceDate', '')
 
 
 class TestSequenceService:
 
     def test_rollover_resets_both_counters_once_a_day(self, conf, sequence, frozen_time, time_machine):
-        conf.set('channelSequenceNumber', '7')
-        conf.set('fileSequenceNumber', '4')
+        conf.set('channelSequenceNumber', 7)
+        conf.set('fileSequenceNumber', 4)
 
         next_day = frozen_time + datetime.timedelta(days=1)
         time_machine.move_to(next_day)
 
         assert sequence.rollover() is True
-        assert conf.channelSequenceNumber == '1'
-        assert conf.fileSequenceNumber == '1'
+        assert conf.channelSequenceNumber == 1
+        assert conf.fileSequenceNumber == 1
         assert conf.sequenceDate == next_day.date().isoformat()
 
     def test_rollover_is_a_no_op_within_the_same_day(self, conf, sequence, frozen_time, time_machine):
-        conf.set('channelSequenceNumber', '7')
-        conf.set('fileSequenceNumber', '4')
+        conf.set('channelSequenceNumber', 7)
+        conf.set('fileSequenceNumber', 4)
 
         time_machine.move_to(frozen_time + datetime.timedelta(hours=1))
 
         assert sequence.rollover() is False
-        assert conf.channelSequenceNumber == '7'
-        assert conf.fileSequenceNumber == '4'
+        assert conf.channelSequenceNumber == 7
+        assert conf.fileSequenceNumber == 4
         assert conf.sequenceDate == frozen_time.date().isoformat()
 
     def test_rollover_resets_after_restart_on_a_new_utc_day(
             self, conf, sequence, frozen_time, time_machine):
-        conf.set('channelSequenceNumber', '250')
-        conf.set('fileSequenceNumber', '18')
+        conf.set('channelSequenceNumber', 250)
+        conf.set('fileSequenceNumber', 18)
 
         next_day = frozen_time + datetime.timedelta(days=1)
         time_machine.move_to(next_day)
@@ -73,45 +73,45 @@ class TestSequenceService:
         restarted = SequenceService(conf)
         assert conf.sequenceDate == frozen_time.date().isoformat()
         assert restarted.rollover() is True
-        assert conf.channelSequenceNumber == '1'
-        assert conf.fileSequenceNumber == '1'
+        assert conf.channelSequenceNumber == 1
+        assert conf.fileSequenceNumber == 1
         assert conf.sequenceDate == next_day.date().isoformat()
 
     def test_restart_within_same_day_keeps_counters(
             self, conf, sequence, frozen_time, time_machine):
-        conf.set('channelSequenceNumber', '42')
-        conf.set('fileSequenceNumber', '9')
+        conf.set('channelSequenceNumber', 42)
+        conf.set('fileSequenceNumber', 9)
 
         time_machine.move_to(frozen_time + datetime.timedelta(hours=2))
         restarted = SequenceService(conf)
 
         assert restarted.rollover() is False
-        assert conf.channelSequenceNumber == '42'
-        assert conf.fileSequenceNumber == '9'
+        assert conf.channelSequenceNumber == 42
+        assert conf.fileSequenceNumber == 9
 
     def test_reset_updates_sequence_date(self, conf, sequence, frozen_time, time_machine):
         next_day = frozen_time + datetime.timedelta(days=1)
         time_machine.move_to(next_day)
 
-        conf.set('channelSequenceNumber', '15')
-        conf.set('fileSequenceNumber', '6')
+        conf.set('channelSequenceNumber', 15)
+        conf.set('fileSequenceNumber', 6)
         sequence.reset()
 
-        assert conf.channelSequenceNumber == '1'
-        assert conf.fileSequenceNumber == '1'
+        assert conf.channelSequenceNumber == 1
+        assert conf.fileSequenceNumber == 1
         assert conf.sequenceDate == next_day.date().isoformat()
         assert sequence.rollover() is False
 
     def test_invalid_sequence_date_recovers_safely(self, conf, frozen_time):
         conf.set('sequenceDate', 'not-a-date')
-        conf.set('channelSequenceNumber', '12')
+        conf.set('channelSequenceNumber', 12)
         service = SequenceService(conf)
         assert conf.sequenceDate == frozen_time.date().isoformat()
 
         conf.set('sequenceDate', 'not-a-date')
         assert service.rollover() is True
-        assert conf.channelSequenceNumber == '1'
-        assert conf.fileSequenceNumber == '1'
+        assert conf.channelSequenceNumber == 1
+        assert conf.fileSequenceNumber == 1
         assert conf.sequenceDate == frozen_time.date().isoformat()
 
 

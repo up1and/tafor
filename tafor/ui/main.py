@@ -912,6 +912,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
 
         self.conf.restartRequired.connect(self.restart)
         self.conf.reloadRequired.connect(self.closeSenders)
+        self.conf.reloadRequired.connect(self.updateLicenseMenu)
         self.settingDialog.statusMessage.connect(self.status)
         # A slider previews its own sound at the volume it is being dragged to,
         # which is why the preview takes the control's value and not the one
