@@ -463,10 +463,12 @@ class TestMessageFeed:
         finally:
             conf.sigmetEnabled = original
 
-    def test_start_arms_timer_creates_worker_and_polls(self, feed, pool):
+    def test_start_arms_timer_creates_worker_and_polls(self, feed, pool, conf):
+        conf.messageUrl = 'http://feed.local'
         feed.start()
 
         assert MessageWorker in pool.created
+        assert feed.messageWorker.url == 'http://feed.local'
         assert feed.timer.isActive() is True
         assert feed.timer.interval() == 60 * 1000
         assert feed.messageThread.isRunning() is True
@@ -1037,10 +1039,11 @@ class TestSigmetFeature:
         monkeypatch.setattr(sigmet.repositories.sigmet, 'current', explode)
         assert sigmet.sync() is False
 
-    def test_start_arms_layer_timer_and_stop_disconnects_event_bus(self, sigmet, pool, context):
+    def test_start_arms_layer_timer_and_stop_disconnects_event_bus(self, sigmet, pool, context, layer_conf):
         sigmet.start()
 
         assert pool.created == [LayerWorker]
+        assert sigmet.layerWorker.url == layer_conf.layerUrl
         assert sigmet.layerTimer.isActive() is True
         assert sigmet.layerTimer.interval() == 2 * 60 * 1000
         assert sigmet.layerThread.isRunning() is True

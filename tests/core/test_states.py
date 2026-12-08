@@ -114,6 +114,39 @@ class TestSequenceService:
         assert conf.fileSequenceNumber == 1
         assert conf.sequenceDate == frozen_time.date().isoformat()
 
+    def test_preview_returns_current_numbers_within_same_day(self, conf, sequence, frozen_time, time_machine):
+        conf.set('channelSequenceNumber', 7)
+        conf.set('fileSequenceNumber', 4)
+
+        time_machine.move_to(frozen_time + datetime.timedelta(hours=1))
+
+        assert sequence.preview() == (7, 4)
+        assert conf.channelSequenceNumber == 7
+        assert conf.fileSequenceNumber == 4
+
+    def test_preview_reports_reset_numbers_on_new_day_without_mutating_conf(
+            self, conf, sequence, frozen_time, time_machine):
+        conf.set('channelSequenceNumber', 7)
+        conf.set('fileSequenceNumber', 4)
+
+        time_machine.move_to(frozen_time + datetime.timedelta(days=1))
+
+        assert sequence.preview() == (1, 1)
+        assert conf.channelSequenceNumber == 7
+        assert conf.fileSequenceNumber == 4
+        assert conf.sequenceDate == frozen_time.date().isoformat()
+
+    def test_preview_reports_reset_numbers_when_sequence_date_invalid_without_mutating_conf(
+            self, conf, sequence, frozen_time):
+        conf.set('channelSequenceNumber', 12)
+        conf.set('fileSequenceNumber', 5)
+        conf.set('sequenceDate', 'not-a-date')
+
+        assert sequence.preview() == (1, 1)
+        assert conf.channelSequenceNumber == 12
+        assert conf.fileSequenceNumber == 5
+        assert conf.sequenceDate == 'not-a-date'
+
 
 class TestLayerProjection:
 

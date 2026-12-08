@@ -193,7 +193,7 @@ class MessageFeed(QObject):
         self.workers = workers
 
         self.messageWorker, self.messageThread = self.workers.create(
-            MessageWorker, self.conf, workerId='message', reusable=True
+            MessageWorker, workerId='message', reusable=True
         )
         self.messageWorker.fetched.connect(self.store)
         self.messageWorker.failed.connect(self.handleConnectionLost)
@@ -210,6 +210,7 @@ class MessageFeed(QObject):
 
     def fetch(self):
         if not self.messageThread.isRunning():
+            self.messageWorker.url = self.conf.messageUrl
             self.messageThread.start()
 
     def tick(self):
@@ -571,7 +572,7 @@ class SigmetFeature(Feature):
         alerts.registerSound('sigmet', Sound('sigmet.wav', volume=lambda: conf.sigmetVolume))
 
         self.layerWorker, self.layerThread = self.workers.create(
-            LayerWorker, self.conf, workerId='layer', reusable=True
+            LayerWorker, workerId='layer', reusable=True
         )
         self.layerWorker.fetched.connect(self.handleLayers)
         self.layerWorker.failed.connect(self.handleConnectionLost)
@@ -627,6 +628,7 @@ class SigmetFeature(Feature):
 
     def fetchLayers(self):
         if self.conf.layerUrl and not self.layerThread.isRunning():
+            self.layerWorker.url = self.conf.layerUrl
             self.layerThread.start()
 
     def handleLayers(self, data):

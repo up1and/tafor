@@ -380,3 +380,34 @@ def test_corrupt_int_value_in_settings_falls_back_to_default():
 
     conf.manager.set('Communication/SerialBaudrate', True)
     assert conf.baudrate == 9600
+
+
+def test_config_manager_serializes_concurrent_reads_and_writes():
+    import threading
+
+    conf = makeConf()
+    errors = []
+
+    def writer():
+        try:
+            for i in range(1, 201):
+                conf.channelSequenceNumber = i
+        except Exception as e:
+            errors.append(e)
+
+    def reader():
+        try:
+            for _ in range(200):
+                val = conf.channelSequenceNumber
+                assert isinstance(val, int)
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    assert conf.channelSequenceNumber == 200

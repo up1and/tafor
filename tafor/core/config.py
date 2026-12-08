@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 
 from tafor.core.events import Signal
 from tafor.core.utils.units import UnitSystem
@@ -360,10 +361,12 @@ class ConfigManager:
     def __init__(self, settings):
         self.configChanged = Signal()  # emits (key, value, scope)
         self.settings = settings
+        self.lock = threading.RLock()
         
     def get(self, key, default=None):
         """Get configuration value"""
-        value = self.settings.value(key)
+        with self.lock:
+            value = self.settings.value(key)
         if value is None:
             return default
         try:
@@ -373,7 +376,8 @@ class ConfigManager:
     
     def set(self, key, value):
         """Set configuration value"""
-        self.settings.setValue(key, value)
+        with self.lock:
+            self.settings.setValue(key, value)
 
     def forwardChange(self, key, value, scope):
         """Receive notification from ConfigItem and forward via signal"""

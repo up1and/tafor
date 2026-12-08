@@ -544,6 +544,12 @@ class SequenceService:
         except ValueError:
             return None
 
+    def preview(self):
+        last = self.checkpoint()
+        if last is None or utcnow().date() > last:
+            return 1, 1
+        return self.conf.channelSequenceNumber, self.conf.fileSequenceNumber
+
     def rollover(self):
         today = utcnow().date()
         last = self.checkpoint()

@@ -192,14 +192,14 @@ class StateResource:
 
     @falcon.before(authorize)
     def on_get(self, req, resp):
-        # The counters are reconciled lazily: report the values the next
-        # dispatch will use, not yesterday's series.
-        self.context.sequence.rollover()
+        # Preview without mutating state: report the values the next dispatch
+        # will use if the UTC day has rolled over.
+        channelNumber, fileNumber = self.context.sequence.preview()
 
         data = {
             'aftn': {
                 'channel': self.conf.channel,
-                'number': self.conf.channelSequenceNumber,
+                'number': channelNumber,
                 'length': self.conf.channelSequenceLength,
             },
             'address': {
@@ -210,7 +210,7 @@ class StateResource:
             },
             'originator': self.conf.originatorAddress,
             'file': {
-                'number': self.conf.fileSequenceNumber,
+                'number': fileNumber,
             },
             'busy': bool(self.transmission and self.transmission.isBusy),
             'time': falcon.http_now()

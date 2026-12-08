@@ -1,6 +1,7 @@
 import csv
 import time
 import logging
+import threading
 
 from uuid import uuid4
 from collections import deque
@@ -141,12 +142,12 @@ class MessageWorker(QObject):
     failed = pyqtSignal()
     finished = pyqtSignal()
 
-    def __init__(self, conf):
+    def __init__(self, url=''):
         super().__init__()
-        self.conf = conf
+        self.url = url
 
     def run(self):
-        url = self.conf.messageUrl or 'http://127.0.0.1:6575'
+        url = self.url or 'http://127.0.0.1:6575'
         try:
             self.fetched.emit(fetchMessage(url))
         except (Timeout, RequestsConnectionError):
@@ -172,12 +173,12 @@ class LayerWorker(QObject):
     failed = pyqtSignal()
     finished = pyqtSignal()
 
-    def __init__(self, conf):
+    def __init__(self, url=''):
         super().__init__()
-        self.conf = conf
+        self.url = url
 
     def run(self):
-        url = self.conf.layerUrl
+        url = self.url
         try:
             self.fetched.emit(layerInfo(url))
         except (Timeout, RequestsConnectionError):
@@ -304,6 +305,7 @@ class TransmissionQueue(QObject):
         self.worker = worker
         self.sequence = sequence
         self.thread = thread
+        self.lock = threading.Lock()
         self.jobs = deque()
         self.current = None
 
@@ -313,25 +315,30 @@ class TransmissionQueue(QObject):
 
     @property
     def isBusy(self):
-        return self.current is not None or bool(self.jobs)
+        with self.lock:
+            return self.current is not None or bool(self.jobs)
 
     @property
     def pending(self):
-        return len(self.jobs)
+        with self.lock:
+            return len(self.jobs)
 
     def submit(self, job):
-        self.jobs.append(job)
+        with self.lock:
+            self.jobs.append(job)
         self.pump()
 
     def pump(self):
-        if self.current is not None or not self.jobs:
-            return
+        with self.lock:
+            if self.current is not None or not self.jobs:
+                return
+            job = self.jobs.popleft()
+            self.current = job
 
-        job = self.jobs.popleft()
         try:
             # A new UTC day rolls the counters before this dispatch allocates a
-            # number. Reads may also roll them while a job is on the wire;
-            # the settlement ignores jobs from an earlier day for that reason.
+            # number. Reads only preview the rolled counters without writing,
+            # while settlement ignores jobs from an earlier day.
             self.sequence.rollover()
 
             # The protocol is resolved once, here: settlement must describe
@@ -342,17 +349,19 @@ class TransmissionQueue(QObject):
             kind, text, params = payload(job, channel)
         except Exception as e:
             logger.exception('Failed to generate the telegram')
+            with self.lock:
+                self.current = None
             deliver(job, str(e))        # generation failure settles as a send failure
             self.pump()                 # recursion depth is bounded by the queue length
             return
 
-        self.current = job
         self.worker.prepare()
         self.dispatch.emit(kind, text, params)
 
     def finish(self, error):
         """Back from worker.done over a queued connection, on the GUI thread"""
-        job, self.current = self.current, None
+        with self.lock:
+            job, self.current = self.current, None
         if job is not None:
             deliver(job, error)
         self.pump()
@@ -369,9 +378,11 @@ class TransmissionQueue(QObject):
         telegram may be half-written on the wire, so the job settles as a
         failure instead of being archived with a success it never earned.
         """
-        self.jobs.clear()
+        with self.lock:
+            self.jobs.clear()
         settled = self.worker.stop(timeout)
-        job, self.current = self.current, None
+        with self.lock:
+            job, self.current = self.current, None
         if job is not None:
             error = self.worker.error if settled else 'shutdown timed out; the transmission was abandoned'
             deliver(job, error)
@@ -497,12 +508,12 @@ class RpcWorker(QObject):
 
 
 class ContextBridge(QObject):
-    """The single door through which non-Qt background threads (RPC server) update context state.
+    """The single door through which non-Qt background threads (RPC server) reach context state.
 
     Lives on the GUI thread. The RPC server calls the setState/submit entry
     points, which emit Qt signals queued back to the GUI thread. The real
-    context services only ever run on the GUI thread, except the RPC state
-    read, which reconciles the transmission counters before reporting them.
+    context services only ever run on the GUI thread; ``sequence`` exposes
+    only the read-only ``preview()`` query.
 
     Submit payloads must be transient model instances (never bound to a
     session) and stay read-only on the emitting thread; the GUI side
@@ -523,12 +534,7 @@ class ContextBridge(QObject):
             sigmet=SimpleNamespace(setState=self.sigmetNotification.emit),
         )
         self.other = SimpleNamespace(submit=self.otherMessage.emit)
-
-    @property
-    def sequence(self):
-        """Forwarded live: the RPC state read reconciles the counters before
-        reporting what the next dispatch will use"""
-        return self.context.sequence
+        self.sequence = SimpleNamespace(preview=context.sequence.preview)
 
     def updateMetar(self, values):
         self.context.notification.metar.setState(values)

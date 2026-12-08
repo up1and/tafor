@@ -229,34 +229,56 @@ class TestContextBridge:
 
         assert received == ['transient message']
 
+    def test_sequence_bridge_is_read_only(self, qtbot, context):
+        bridge = ContextBridge(context)
+
+        assert bridge.sequence.preview() == (
+            context.sequence.conf.channelSequenceNumber,
+            context.sequence.conf.fileSequenceNumber,
+        )
+        assert not hasattr(bridge.sequence, 'rollover')
+        assert not hasattr(bridge.sequence, 'reset')
+
 
 class TestNetworkWorkers:
     """run() is called directly; the client functions are patched so no
     network is touched."""
 
-    def test_message_worker_emits_fetched(self, qtbot, conf, monkeypatch):
-        monkeypatch.setattr('tafor.ui.workers.fetchMessage', lambda url: {'SA': METAR})
-        worker = MessageWorker(conf)
+    def test_message_worker_emits_fetched(self, qtbot, monkeypatch):
+        seen = []
+        monkeypatch.setattr('tafor.ui.workers.fetchMessage', lambda url: (seen.append(url), {'SA': METAR})[1])
+        worker = MessageWorker('http://feed.local')
 
         with qtbot.waitSignal(worker.fetched) as blocker:
             worker.run()
 
+        assert seen == ['http://feed.local']
         assert blocker.args == [{'SA': METAR}]
 
-    def test_message_worker_reports_a_dead_connection(self, qtbot, conf, monkeypatch):
+    def test_message_worker_falls_back_to_default_url_when_empty(self, qtbot, monkeypatch):
+        seen = []
+        monkeypatch.setattr('tafor.ui.workers.fetchMessage', lambda url: (seen.append(url), {'SA': METAR})[1])
+        worker = MessageWorker()
+
+        with qtbot.waitSignal(worker.fetched):
+            worker.run()
+
+        assert seen == ['http://127.0.0.1:6575']
+
+    def test_message_worker_reports_a_dead_connection(self, qtbot, monkeypatch):
         monkeypatch.setattr('tafor.ui.workers.fetchMessage',
                             Mock(side_effect=requests.exceptions.ConnectionError()))
-        worker = MessageWorker(conf)
+        worker = MessageWorker('http://feed.local')
 
         with qtbot.waitSignal(worker.failed):
             worker.run()
 
-    def test_message_worker_swallows_a_broken_payload(self, qtbot, conf, monkeypatch):
+    def test_message_worker_swallows_a_broken_payload(self, qtbot, monkeypatch):
         # a payload the app cannot use is a server matter: logged, not
         # emitted, and the operator's cache is kept
         monkeypatch.setattr('tafor.ui.workers.fetchMessage',
                             Mock(side_effect=ValueError('bad payload')))
-        worker = MessageWorker(conf)
+        worker = MessageWorker('http://feed.local')
         emitted = []
         worker.fetched.connect(emitted.append)
 
@@ -264,28 +286,30 @@ class TestNetworkWorkers:
 
         assert emitted == []
 
-    def test_layer_worker_emits_fetched(self, qtbot, conf, monkeypatch):
+    def test_layer_worker_emits_fetched(self, qtbot, monkeypatch):
         layers = [{'image': b'bytes', 'name': 'cloud'}]
-        monkeypatch.setattr('tafor.ui.workers.layerInfo', lambda url: layers)
-        worker = LayerWorker(conf)
+        seen = []
+        monkeypatch.setattr('tafor.ui.workers.layerInfo', lambda url: (seen.append(url), layers)[1])
+        worker = LayerWorker('http://layer.local')
 
         with qtbot.waitSignal(worker.fetched) as blocker:
             worker.run()
 
+        assert seen == ['http://layer.local']
         assert blocker.args == [layers]
 
-    def test_layer_worker_reports_a_dead_connection(self, qtbot, conf, monkeypatch):
+    def test_layer_worker_reports_a_dead_connection(self, qtbot, monkeypatch):
         monkeypatch.setattr('tafor.ui.workers.layerInfo',
                             Mock(side_effect=requests.exceptions.Timeout()))
-        worker = LayerWorker(conf)
+        worker = LayerWorker('http://layer.local')
 
         with qtbot.waitSignal(worker.failed):
             worker.run()
 
-    def test_layer_worker_swallows_a_broken_payload(self, qtbot, conf, monkeypatch):
+    def test_layer_worker_swallows_a_broken_payload(self, qtbot, monkeypatch):
         monkeypatch.setattr('tafor.ui.workers.layerInfo',
                             Mock(side_effect=ValueError('bad payload')))
-        worker = LayerWorker(conf)
+        worker = LayerWorker('http://layer.local')
         emitted = []
         worker.fetched.connect(emitted.append)
 
@@ -355,6 +379,22 @@ class TestTransmissionQueue:
         queue.finish('')
         assert settled == [(job, '')]
         assert not queue.isBusy
+
+    def test_is_busy_stays_true_while_generating_telegram(self, qtbot, conf):
+        queue, calls = self.makeQueue(conf)
+        busyDuringGenerate = []
+        job = self.makeJob(conf=conf)
+        origGenerate = job.line.generate
+
+        def probeGenerate(message):
+            busyDuringGenerate.append(queue.isBusy)
+            return origGenerate(message)
+
+        job.line.generate = probeGenerate
+        queue.submit(job)
+
+        assert busyDuringGenerate == [True]
+        assert queue.isBusy
 
     def test_serializes_and_generates_at_dispatch_time(self, qtbot, conf):
         queue, calls = self.makeQueue(conf)

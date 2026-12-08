@@ -97,7 +97,7 @@ def test_state_resource(client):
     assert data['address']['taf'] == 'YUSOYMYX'
 
 
-def test_state_read_rolls_the_counters_on_a_new_utc_day(repositories, frozen_time, time_machine):
+def test_state_read_previews_rolled_counters_without_mutating_conf(repositories, frozen_time, time_machine):
     conf = FakeConf()
     conf.channelSequenceNumber = 9
     conf.fileSequenceNumber = 8
@@ -112,12 +112,14 @@ def test_state_read_rolls_the_counters_on_a_new_utc_day(repositories, frozen_tim
     assert data['file']['number'] == 8
 
     # A new UTC day: the read reports what the next dispatch will allocate
+    # without mutating stored counters or sequenceDate.
     time_machine.move_to(frozen_time + datetime.timedelta(days=1))
     data = client.simulate_get('/api/state', headers=_auth()).json
     assert data['aftn']['number'] == 1
     assert data['file']['number'] == 1
-    assert conf.channelSequenceNumber == 1
-    assert conf.fileSequenceNumber == 1
+    assert conf.channelSequenceNumber == 9
+    assert conf.fileSequenceNumber == 8
+    assert conf.sequenceDate == frozen_time.date().isoformat()
 
 
 def test_state_busy_while_transmitting(repositories):
