@@ -172,6 +172,15 @@ def test_file_channel_build_params():
     }
 
 
+def test_channels_handle_missing_heading():
+    conf = makeConf()
+    body = 'ZJSA SIGMET 1 VALID 100730/101430 ZJHK-\nZJSA SANYA FIR OBSC TS='
+    message = FakeMessage(heading=None, text=body, category='SIGMET')
+
+    assert AFTNChannel(conf).buildParams(message)['text'] == body
+    assert FileChannel(conf).buildParams(message)['text'] == body
+
+
 def test_file_channel_ftp_params():
     channel = FileChannel(makeConf())
 

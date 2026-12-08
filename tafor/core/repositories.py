@@ -4,7 +4,7 @@ import logging
 from sqlalchemy import and_
 
 from tafor.core.models import Metar, Sigmet, Taf, Trend
-from tafor.core.parsers import SigmetParser, formatReport
+from tafor.core.parsers import SigmetParser, splitHeading
 from tafor.core.taf import CurrentTaf
 from tafor.core.utils.pagination import paginate
 from tafor.core.utils.time import utcnow
@@ -87,11 +87,12 @@ class TafRepository(Repository):
         Nothing is written here: deciding and writing are split so that
         ``save()`` stays the only writer on the ingest path.
         """
+        heading, body = splitHeading(message)
         recent = now - datetime.timedelta(hours=32)
         tafs = session.query(Taf).filter(Taf.type == type, Taf.created > recent).all()
 
         for taf in tafs:
-            if taf.flattenedText() != message:
+            if taf.flattenedText() != body:
                 continue
 
             if taf.confirmed:
@@ -99,7 +100,7 @@ class TafRepository(Repository):
 
             return taf
 
-        return Taf(type=type, text=message, source='api', confirmed=now)
+        return Taf(type=type, heading=heading, text=body, source='api', confirmed=now)
 
     def hasRecent(self, period, hours=32):
         recent = utcnow() - datetime.timedelta(hours=hours)
@@ -228,7 +229,7 @@ class SigmetRepository(Repository):
 
         entries = []
         for sig in records:
-            parser = SigmetParser(formatReport(sig), created=sig.created)
+            parser = SigmetParser(sig.text, created=sig.created)
             if parser.isExpired():
                 continue
 
@@ -268,12 +269,13 @@ class SigmetRepository(Repository):
         """
         recent = now - datetime.timedelta(hours=24)
         sigmets = session.query(Sigmet).filter(Sigmet.created > recent).all()
-        stored = [(sig, SigmetParser(formatReport(sig), created=sig.created)) for sig in sigmets]
+        stored = [(sig, SigmetParser(sig.text, created=sig.created)) for sig in sigmets]
 
         results = []
         for message in messages:
-            message = ' '.join(message.split())
-            parser = SigmetParser(message)
+            heading, body = splitHeading(message)
+            body = ' '.join(body.split())
+            parser = SigmetParser(body)
 
             matched = [sig for sig, cached in stored if cached == parser]
             if matched:
@@ -284,7 +286,7 @@ class SigmetRepository(Repository):
                         results.append(sig)
                 continue
 
-            item = Sigmet(type=type, heading=parser.heading, text=parser.text + '=', source='api', confirmed=now)
+            item = Sigmet(type=type, heading=heading, text=parser.text + '=', source='api', confirmed=now)
             results.append(item)
             # Keep the batch's own additions visible, so a payload that
             # repeats the same report does not store it twice.

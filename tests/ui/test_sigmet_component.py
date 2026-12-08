@@ -113,8 +113,8 @@ def presenter(editor):
 SIGMET_TEXT = 'YUDD SIGMET 1 VALID 100730/101430 YUSO- YUDD SHANLON FIR OBSC TS='
 
 
-def store_sigmet(database, text, type='WS'):
-    sigmet = Sigmet(type=type, heading=text, text=text)
+def store_sigmet(database, text, type='WS', heading='WSNT36 YUSO 100725', source='self', created=None):
+    sigmet = Sigmet(type=type, heading=heading, text=text, source=source, created=created)
     with database.session() as session:
         session.add(sigmet)
     return sigmet
@@ -176,6 +176,18 @@ class TestSigmetPresenter:
         assert presenter.nextSequence('WV') == 2
         assert presenter.nextSequence('WA') == 1
 
+    def test_next_sequence_ignores_yesterday_feed_record_without_heading(self, context, conf, database, frozen_time):
+        store_sigmet(
+            database,
+            'YUDD SIGMET 1 VALID 092350/100350 YUSO- YUDD SHANLON FIR OBSC TS=',
+            heading=None,
+            source='api',
+            created=frozen_time,
+        )
+        presenter = SigmetPresenter(None, context, conf, SigmetRepository(database))
+
+        assert presenter.nextSequence('WS') == 1
+
     def test_latest_text_prefers_the_waiting_notification(self, context, conf, database):
         store_sigmet(database, 'YUDD SIGMET 1 VALID 100730/101430 YUSO- YUDD SHANLON FIR OBSC TS=')
         context.notification.sigmet.setState({'message': SIGMET_TEXT})
@@ -200,7 +212,7 @@ class TestSigmetPresenter:
         context.current.setState(SigmetRepository(database).current())
         presenter = SigmetPresenter(None, context, conf, SigmetRepository(database))
 
-        assert [sig.heading for sig in presenter.sigmets(designator='WS')] == [SIGMET_TEXT]
+        assert [sig.text for sig in presenter.sigmets(designator='WS')] == [SIGMET_TEXT]
         assert presenter.sigmets(designator='WV') == []
 
     def test_sigmets_narrow_by_the_address_the_caller_names(self, context, conf):
@@ -230,7 +242,11 @@ class TestSigmetPresenter:
         assert view.seeded is None
 
     def test_select_form_updates_draft_renders_form_and_reconfigures_graphic(self, presenter, view, context):
-        sig = Sigmet(type='WC', heading='YUDD SIGMET 1 VALID 100730/101430 YUSO-', text='YUDD SHANLON FIR TC=')
+        sig = Sigmet(
+            type='WC',
+            heading='WCNT36 YUSO 100725',
+            text='YUDD SIGMET 1 VALID 100730/101430 YUSO-\nYUDD SHANLON FIR TC=',
+        )
         context.current.setState([sig])
         presenter.initialize()
 
@@ -256,7 +272,11 @@ class TestSigmetPresenter:
 
     def test_select_cancel_loads_candidates_and_custom_loads_latest_text(self, presenter, view, context, database):
         store_sigmet(database, SIGMET_TEXT)
-        sig = Sigmet(type='WS', heading='YUDD SIGMET 1 VALID 100730/101430 YUSO-', text='YUDD SHANLON FIR OBSC TS=')
+        sig = Sigmet(
+            type='WS',
+            heading='WSNT36 YUSO 100725',
+            text='YUDD SIGMET 1 VALID 100730/101430 YUSO-\nYUDD SHANLON FIR OBSC TS=',
+        )
         context.current.setState([sig])
         presenter.initialize()
 
@@ -344,7 +364,11 @@ class TestSigmetPresenter:
         assert view.enabled is False
 
     def test_current_sigmet_changed_event_redraws_graphic(self, presenter, view, context):
-        sig = Sigmet(type='WS', heading='YUDD SIGMET 1 VALID 100730/101430 YUSO-', text='YUDD SHANLON FIR OBSC TS=')
+        sig = Sigmet(
+            type='WS',
+            heading='WSNT36 YUSO 100725',
+            text='YUDD SIGMET 1 VALID 100730/101430 YUSO-\nYUDD SHANLON FIR OBSC TS=',
+        )
         presenter.initialize()
         view.graphic.sigmets.clear()
 
@@ -937,8 +961,8 @@ class TestSigmetCustomText:
     def test_trim_toggle_recomputes_sigmet_geometries_through_presenter(self, editor, presenter, context, monkeypatch):
         sig = Sigmet(
             type='WS',
-            heading='YUDD SIGMET 1 VALID 100730/101430 YUSO-',
-            text='YUDD SHANLON FIR OBSC TS=',
+            heading='WSNT36 YUSO 100725',
+            text='YUDD SIGMET 1 VALID 100730/101430 YUSO-\nYUDD SHANLON FIR OBSC TS=',
         )
         context.current.setState([sig])
         seen_trims = []
@@ -953,10 +977,11 @@ class TestSigmetCustomText:
         assert seen_trims == [False]
 
     def test_presenter_sigmet_geometries_respects_trim_flag(self, context, conf):
-        text = 'YUDD SHANLON FIR OBSC TS WI N1400 E10800 - N1400 E11000 - N1600 E11000 - N1600 E10800 - N1400 E10800='
+        text = ('YUDD SIGMET 1 VALID 100730/101430 YUSO-\n'
+                'YUDD SHANLON FIR OBSC TS WI N1400 E10800 - N1400 E11000 - N1600 E11000 - N1600 E10800 - N1400 E10800=')
         sig = Sigmet(
             type='WS',
-            heading='YUDD SIGMET 1 VALID 100730/101430 YUSO-',
+            heading='WSNT36 YUSO 100725',
             text=text,
         )
         context.current.setState([sig])

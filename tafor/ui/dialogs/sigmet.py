@@ -2,7 +2,7 @@ import logging
 
 from PyQt5.QtCore import QCoreApplication, Qt, pyqtSignal
 
-from tafor.core.parsers import SigmetParser, formatReport
+from tafor.core.parsers import SigmetParser
 from tafor.core.sigmet import SigmetDraft
 from tafor.core.states import SigmetFilter
 from tafor.core.sigmet.compose import nextSequence
@@ -38,7 +38,7 @@ class SigmetPresenter:
         """The number this draft gets: today's stored reports of the same
         designator decide where the count restarts."""
         sigmets = self.repository.countToday(designator)
-        return nextSequence([sig.heading for sig in sigmets], utcnow())
+        return nextSequence([sig.heading or sig.text for sig in sigmets], utcnow())
 
     def sigmets(self, *, designator=None, category=None):
         """The reports in force, narrowed by how they are addressed.
@@ -70,7 +70,7 @@ class SigmetPresenter:
     def databaseText(self, designator):
         last = self.repository.latest(designator)
         if last:
-            return 'database', SigmetParser(formatReport(last), created=last.created).content()
+            return 'database', SigmetParser(last.text, created=last.created).content()
 
     def connectSignals(self):
         self.draft.changed.connect(self.updateNextButton)
@@ -133,7 +133,7 @@ class SigmetPresenter:
 
         geometries = []
         for sig in self.sigmets(designator=designator, category=category):
-            parser = SigmetParser(formatReport(sig), created=sig.created)
+            parser = SigmetParser(sig.text, created=sig.created)
             try:
                 geometries.append(parser.geo(boundaries, trim))
             except Exception as e:

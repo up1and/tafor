@@ -17,7 +17,7 @@ from tafor import __version__
 from tafor.core.config import createConfig
 from tafor.core.license import License
 from tafor.core.models import Metar, Sigmet, Taf, createDatabase
-from tafor.core.parsers import SigmetParser, formatReport
+from tafor.core.parsers import SigmetParser
 from tafor.core.repositories import Repositories
 from tafor.core.states import createContext
 from tafor.core.utils.common import iconPath
@@ -951,8 +951,8 @@ class TestSigmetFeature:
         assert 'sigmet' in alerts.sounds
 
     def test_geometry_skips_cnl(self, sigmet):
-        cnl = Sigmet(type='WS', heading='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-',
-                     text='ZJSA SANYA FIR CNL SIGMET 2 100730/101430=')
+        cnl = Sigmet(type='WS', heading='WSCI35 ZJHK 100930',
+                     text='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR CNL SIGMET 2 100730/101430=')
 
         assert sigmet.geometry(cnl) is None
 
@@ -970,12 +970,12 @@ class TestSigmetFeature:
 
     def test_recent_entries_carries_reminded_state_from_context(
             self, sigmet, board, context, database, frozen_time):
-        entry = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
+        entry = Sigmet(type='WS', heading='WSCI35 ZJHK 100730',
                        text=SIGMET_ACTIVE, created=MOMENT)
         with database.session() as session:
             session.add(entry)
         context.current.setState([entry])
-        context.sigmet.add(entry.uuid, SigmetParser(formatReport(entry), created=entry.created), MOMENT)
+        context.sigmet.add(entry.uuid, SigmetParser(entry.text, created=entry.created), MOMENT)
 
         entries = sigmet.recentEntries()
         board.sync(entries)
@@ -1065,13 +1065,13 @@ class TestSigmetFeature:
         bells = []
         sigmet.bellChanged.connect(lambda u, e: bells.append((u, e)))
         entry = Sigmet(uuid='sig-1', type='WS',
-                       heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                       text='ZJSA SANYA FIR OBSC TS=')
+                       heading='WSCI35 ZJHK 100930',
+                       text='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR OBSC TS=')
 
         sigmet.setReminder(entry, True)
         assert entry.uuid in context.sigmet.entries
 
-        sigmet.activeReminder = {'uuid': entry.uuid, 'text': SigmetParser(formatReport(entry), created=entry.created), 'time': MOMENT}
+        sigmet.activeReminder = {'uuid': entry.uuid, 'text': SigmetParser(entry.text, created=entry.created), 'time': MOMENT}
         sigmet.setReminder(entry, False)
 
         assert entry.uuid not in context.sigmet.entries
@@ -1083,13 +1083,13 @@ class TestSigmetFeature:
         sigmet.bellChanged.connect(lambda u, e: bells.append((u, e)))
 
         due1 = Sigmet(uuid='sig-1', type='WS',
-                      heading='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-',
-                      text='ZJSA SANYA FIR OBSC TS=')
+                      heading='WSCI35 ZJHK 100930',
+                      text='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR OBSC TS=')
         due2 = Sigmet(uuid='sig-2', type='WS',
-                      heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                      text='ZJSA SANYA FIR EMBD TS=')
-        context.sigmet.add(due1.uuid, SigmetParser(formatReport(due1), created=due1.created), MOMENT)
-        context.sigmet.add(due2.uuid, SigmetParser(formatReport(due2), created=due2.created), MOMENT)
+                      heading='WSCI35 ZJHK 100930',
+                      text='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR EMBD TS=')
+        context.sigmet.add(due1.uuid, SigmetParser(due1.text, created=due1.created), MOMENT)
+        context.sigmet.add(due2.uuid, SigmetParser(due2.text, created=due2.created), MOMENT)
 
         sigmet.check()
         assert 'SIGMET 1' in alerts.reminders['sigmet'][0]
@@ -1104,9 +1104,9 @@ class TestSigmetFeature:
         assert context.sigmet.entries[due2.uuid]['time'] == MOMENT + datetime.timedelta(minutes=5)
 
     def test_sigmet_reminder_returns_when_switch_is_off(self, sigmet, alerts, remind_conf, context):
-        due = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                     text='ZJSA SANYA FIR OBSC TS=')
-        context.sigmet.add(due.uuid, SigmetParser(formatReport(due), created=due.created), MOMENT)
+        due = Sigmet(type='WS', heading='WSCI35 ZJHK 100930',
+                     text='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR OBSC TS=')
+        context.sigmet.add(due.uuid, SigmetParser(due.text, created=due.created), MOMENT)
         remind_conf.remindSigmet = False
 
         sigmet.check()

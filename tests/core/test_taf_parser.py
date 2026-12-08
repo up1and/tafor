@@ -372,5 +372,20 @@ def test_taf_tips_use_configured_translator(monkeypatch):
     assert m.tips == ['[Core] Weather phenomena should be present when visibility is 5000 m or less']
 
 
+@pytest.mark.parametrize('icao', [
+    'CYVR', 'DAAG', 'FAOR', 'GMMN', 'HECA', 'MMMX', 'NZAA', 'OMDB', 'SBGR', 'TJSJ', 'WSSS',
+])
+def test_taf_and_metar_accept_all_icao_regions(icao):
+    taf = TafParser(f'TAF AMD {icao} 150726Z 1509/1609 03003MPS 9999 FEW030=')
+    taf.validate()
+    assert taf.primary.tokens['icao']['text'] == icao
+    assert taf.isValid()
+
+    metar = MetarParser(f'METAR {icao} 210900Z 14004MPS 9999 FEW030 20/15 Q1015 NOSIG=')
+    metar.validate()
+    assert metar.primary.tokens['icao']['text'] == icao
+    assert metar.isValid()
+
+
 if __name__ == "__main__":
     pytest.main()

@@ -109,6 +109,35 @@ class TestTafRepository:
         with database.session() as session:
             assert session.query(Taf).count() == 2
 
+    def test_save_splits_heading_from_api_taf(self, database):
+        repos = Repositories(database)
+
+        changes = repos.message.save({'FT': 'FTCI35 ZPPP 060500\n' + TAF_TEXT})
+
+        assert len(changes) == 1
+        item = changes[0]
+        assert item.heading == 'FTCI35 ZPPP 060500'
+        assert item.text == TAF_TEXT
+
+        # Confirming an existing local TAF when the feed carries a WMO heading
+        with database.session() as session:
+            session.query(Taf).delete()
+            local = add(
+                session,
+                Taf,
+                type='FT',
+                heading='FTCI35 ZPPP 060500',
+                text=TAF_TEXT,
+                created=datetime.datetime.utcnow() - datetime.timedelta(minutes=10),
+            )
+
+        changes = repos.message.save({'FT': 'FTCI35 ZPPP 060500\n' + TAF_TEXT})
+        assert len(changes) == 1
+        assert changes[0].id == local.id
+        assert changes[0].confirmed is not None
+        with database.session() as session:
+            assert session.query(Taf).count() == 1
+
     def test_has_recent(self, database):
         repos = Repositories(database)
         created = datetime.datetime.utcnow() - datetime.timedelta(hours=1)
@@ -293,9 +322,9 @@ class TestSigmetRepository:
     def frozen_repos(self, database, frozen_time):
         return Repositories(database)
 
-    def seed_sigmet(self, database, text, created, confirmed=None, type='WS'):
+    def seed_sigmet(self, database, text, created, confirmed=None, type='WS', heading=None):
         with database.session() as session:
-            return add(session, Sigmet, type=type, text=text, created=created, confirmed=confirmed)
+            return add(session, Sigmet, type=type, heading=heading, text=text, created=created, confirmed=confirmed)
 
     def test_current_keeps_active_sigmet(self, frozen_repos, database):
         stored = self.seed_sigmet(database, SIGMET_ACTIVE, created=MOMENT)
@@ -393,6 +422,61 @@ class TestSigmetRepository:
         item = changes[0]
         assert item.id == stored.id
         assert item.confirmed is not None
+
+    def test_save_confirms_local_sigmet_with_heading(self, database):
+        repos = Repositories(database)
+        stored = self.seed_sigmet(
+            database,
+            SIGMET_ACTIVE,
+            created=datetime.datetime.utcnow() - datetime.timedelta(hours=1),
+            heading='WSCI35 ZJHK 100725',
+        )
+
+        changes = repos.message.save({'WS': [SIGMET_ACTIVE]})
+
+        assert len(changes) == 1
+        assert changes[0].id == stored.id
+        assert changes[0].confirmed is not None
+        with database.session() as session:
+            assert session.query(Sigmet).count() == 1
+
+    def test_save_splits_heading_from_api_sigmet(self, database):
+        repos = Repositories(database)
+
+        changes = repos.message.save({'WS': ['WSCI35 ZJHK 060747 ' + SIGMET_ACTIVE]})
+
+        assert len(changes) == 1
+        item = changes[0]
+        assert item.heading == 'WSCI35 ZJHK 060747'
+        assert item.text.startswith('ZJSA SIGMET 2')
+
+    def test_save_confirms_local_sigmet_when_api_includes_heading(self, database):
+        repos = Repositories(database)
+        stored = self.seed_sigmet(
+            database,
+            SIGMET_ACTIVE,
+            created=datetime.datetime.utcnow() - datetime.timedelta(hours=1),
+            heading='WSCI35 ZJHK 100725',
+        )
+
+        changes = repos.message.save({'WS': ['WSCI35 ZJHK 100725 ' + SIGMET_ACTIVE]})
+
+        assert len(changes) == 1
+        assert changes[0].id == stored.id
+        assert changes[0].confirmed is not None
+        with database.session() as session:
+            assert session.query(Sigmet).count() == 1
+
+    def test_cancellation_matches_across_heading_and_feed_records(self, frozen_repos, database):
+        # Local report with WMO heading + feed cancel without heading
+        self.seed_sigmet(database, SIGMET_ACTIVE, created=MOMENT, heading='WSCI35 ZJHK 100725')
+        self.seed_sigmet(database, SIGMET_CANCEL, created=MOMENT, heading=None)
+        assert frozen_repos.sigmet.current() == []
+
+        # Feed report without heading + local cancel with WMO heading
+        self.seed_sigmet(database, OTHER_FIR_REPORT, created=MOMENT, heading=None)
+        self.seed_sigmet(database, OTHER_FIR_CANCEL, created=MOMENT, heading='WSCI35 ZBAA 101200')
+        assert frozen_repos.sigmet.current() == []
 
     def test_save_normalizes_whitespace(self, database):
         repos = Repositories(database)

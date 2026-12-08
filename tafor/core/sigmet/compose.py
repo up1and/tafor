@@ -26,18 +26,25 @@ def validDuration(designator):
     return durations[designator]
 
 
-def nextSequence(headings, today):
-    """Number SIGMETs issued today, ignoring entries from yesterday."""
+def nextSequence(entries, today):
+    """Number SIGMETs issued today, ignoring entries from yesterday.
+
+    Each entry is a WMO heading when available, or the report body text
+    (carrying ``VALID DDHHMM/DDHHMM``) when a feed record has no heading.
+    """
+    validPattern = re.compile(r'VALID\s+(\d{6})/\d{6}')
+    timePattern = re.compile(r'\b(\d{6})\b')
+
     def isYesterday(text):
         if text:
-            m = re.compile(r'\d{6}').search(text)
+            m = validPattern.search(text) or timePattern.search(text)
             if m:
-                issueTime = m.group()
+                issueTime = m.group(1)
                 return int(issueTime[:2]) != today.day or issueTime[2:] == '0000'
 
         return False
 
-    return len([h for h in headings if not isYesterday(h)]) + 1
+    return len([e for e in entries if not isYesterday(e)]) + 1
 
 
 def validPeriod(designator, span, now):

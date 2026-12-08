@@ -93,15 +93,15 @@ def seed_sigmet(database, heading, text, created=None):
 
 
 def cancelEditorSigmet():
-    return Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-',
-                  text='ZJSA SANYA FIR OBSC TS=')
+    return Sigmet(type='WS', heading='WSCI35 ZJHK 100930',
+                  text='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR OBSC TS=')
 
 
 def dayBoundaryRecords():
     """A report issued before midnight still in force, and today's fresh one
     reusing its sequence number: one '2' on two dropdown rows."""
-    older = Sigmet(type='WS', heading='ZJSA SIGMET 2 VALID 092330/100500 ZJHK-',
-                   text='ZJSA SANYA FIR OBSC TS=')
+    older = Sigmet(type='WS', heading='WSCI35 ZJHK 092330',
+                   text='ZJSA SIGMET 2 VALID 092330/100500 ZJHK-\nZJSA SANYA FIR OBSC TS=')
     return [older, cancelEditorSigmet()]
 
 
@@ -227,7 +227,7 @@ class TestSigmetGeneral:
         assert general.state.observedTime == '0750'
 
     def test_sequence_counts_todays_sigmets(self, conf, context, database, frozen_time):
-        seed_sigmet(database, 'ZJSA SIGMET 1 VALID 100730/101430 ZJHK-', 'ZJSA SANYA FIR OBSC TS=')
+        seed_sigmet(database, 'WSCI35 ZJHK 100730', 'ZJSA SIGMET 1 VALID 100730/101430 ZJHK-\nZJSA SANYA FIR OBSC TS=')
 
         presenter = SigmetPresenter(None, context, conf, SigmetRepository(database))
 

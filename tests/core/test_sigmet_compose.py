@@ -47,15 +47,28 @@ def test_valid_duration():
 
 def test_next_sequence_ignores_yesterday_and_midnight():
     today = datetime.datetime(2026, 8, 23, 12)
-    headings = [
+    entries = [
         'WSNT36 YUSO 231200',   # issued today, counted
         'WSNT36 YUSO 221200',   # issued yesterday, ignored
         'WSNT36 YUSO 230000',   # issued at 0000, ignored
         'WSNT36 YUSO',          # no issue time, counted
     ]
 
-    assert nextSequence(headings, today) == 3
+    assert nextSequence(entries, today) == 3
     assert nextSequence([], today) == 1
+
+
+def test_next_sequence_ignores_yesterday_and_midnight_for_feed_text():
+    today = datetime.datetime(2026, 8, 23, 12)
+    entries = [
+        'ZJSA SIGMET 1 VALID 222355/230355 ZJHK-\nZJSA SANYA FIR OBSC TS=',   # yesterday VALID start, ignored
+        'ZJSA SIGMET 2 VALID 230000/230400 ZJHK-\nZJSA SANYA FIR OBSC TS=',   # 0000 VALID start, ignored
+        'ZJSA SIGMET 1 VALID 230100/230500 ZJHK-\nZJSA SANYA FIR OBSC TS=',   # today VALID start, counted
+        # Today's CNL referencing yesterday's valid window must still count as today's report
+        'ZJSA SIGMET 2 VALID 230010/230355 ZJHK-\nZJSA SANYA FIR CNL SIGMET 1 222355/230355=',
+    ]
+
+    assert nextSequence(entries, today) == 3
 
 
 def test_valid_period_wc_uses_next_full_hour():
@@ -204,8 +217,8 @@ def test_sync_sigmet_reminder_adds_entry_on_send():
     message = Sigmet(
         uuid='u1',
         type='WS',
-        heading='ZJSA SIGMET 1 VALID 231200/231600 ZJHK-',
-        text='ZJSA SANYA FIR OBSC TS=',
+        heading='WSCI35 ZJHK 231200',
+        text='ZJSA SIGMET 1 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR OBSC TS=',
         created=NOW,
     )
 
@@ -253,8 +266,8 @@ def test_a_cancel_leaves_the_other_product_category_alone():
     cancel = Sigmet(
         uuid='u9',
         type='WA',
-        heading='ZJSA AIRMET 7 VALID 231200/231600 ZJHK-',
-        text='ZJSA SANYA FIR CNL AIRMET A3 231200/231600=',
+        heading='WACI35 ZJHK 231200',
+        text='ZJSA AIRMET 7 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR CNL AIRMET A3 231200/231600=',
         created=NOW,
     )
     monitor.updateReminders(cancel)
@@ -281,8 +294,8 @@ def test_a_cancel_leaves_another_units_report_alone():
     cancel = Sigmet(
         uuid='u9',
         type='WS',
-        heading='ZBPE SIGMET 9 VALID 231200/231600 ZBAA-',
-        text='ZBPE BEIJING FIR CNL SIGMET A3 231200/231600=',
+        heading='WSCI35 ZBAA 231200',
+        text='ZBPE SIGMET 9 VALID 231200/231600 ZBAA-\nZBPE BEIJING FIR CNL SIGMET A3 231200/231600=',
         created=NOW,
     )
     monitor.updateReminders(cancel)
@@ -307,8 +320,8 @@ def test_sync_sigmet_reminder_cancel_drops_matching_entry():
     cancel = Sigmet(
         uuid='u3',
         type='WS',
-        heading='ZJSA SIGMET 5 VALID 231200/231600 ZJHK-',
-        text='ZJSA SANYA FIR CNL SIGMET A3 231200/231600=',
+        heading='WSCI35 ZJHK 231200',
+        text='ZJSA SIGMET 5 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR CNL SIGMET A3 231200/231600=',
         created=NOW,
     )
 
@@ -316,3 +329,29 @@ def test_sync_sigmet_reminder_cancel_drops_matching_entry():
 
     assert 'u1' not in monitor.entries
     assert 'u2' in monitor.entries
+
+
+def test_update_reminders_matches_feed_entry_when_local_cancel_carries_heading():
+    monitor = makeMonitor()
+    expiry = datetime.datetime(2026, 8, 23, 16, 0)
+    feed = Sigmet(
+        uuid='feed-1',
+        type='WS',
+        heading=None,
+        text='ZJSA SIGMET 2 VALID 231200/231600 ZJHK-\nZJSA SANYA FIR OBSC TS=',
+        source='api',
+        created=NOW,
+    )
+    monitor.updateReminders(feed)
+    assert 'feed-1' in monitor.entries
+
+    cancel = Sigmet(
+        uuid='local-cancel',
+        type='WS',
+        heading='WSCI35 ZJHK 231300',
+        text='ZJSA SIGMET 3 VALID 231300/231600 ZJHK-\nZJSA SANYA FIR CNL SIGMET 2 231200/231600=',
+        created=NOW,
+    )
+    monitor.updateReminders(cancel)
+
+    assert 'feed-1' not in monitor.entries

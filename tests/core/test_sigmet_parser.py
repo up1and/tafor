@@ -1,7 +1,7 @@
 import re
 import datetime
 
-from tafor.core.parsers import SigmetParser, TyphoonAdvisoryParser, AshAdvisoryParser
+from tafor.core.parsers import SigmetParser, TyphoonAdvisoryParser, AshAdvisoryParser, splitHeading
 from tafor.core.parsers.sigmet import SigmetLexer
 
 
@@ -210,6 +210,50 @@ def test_a_cancel_composed_by_this_app_still_has_an_identity():
 
     assert composed.fir() is None
     assert composed.cancelledIdentity() == ('ZJSA', 'SIGMET', '1', '100930/101430')
+
+
+def test_originator_extracts_icao_unit_before_product_keyword():
+    assert SigmetParser(REPORT_SIGMET).originator() == 'ZJSA'
+    assert SigmetParser(REPORT_AIRMET).originator() == 'ZJSA'
+    assert SigmetParser('WSCI35 ZJHK 100725\n' + REPORT_SIGMET).originator() == 'ZJSA'
+    assert SigmetParser('ZJSA SANYA FIR VA CLD=').originator() is None
+
+
+def test_split_heading_extracts_optional_wmo_heading():
+    sigmet_body = (
+        'ZJSA SIGMET 3 VALID 060755/061155 ZJHK-\n'
+        'ZJSA SANYA FIR EMBD TS FCST SE OF LINE N1600 E11018 - N1850 E11204 TOP FL500 MOV N 25KMH NC='
+    )
+    heading, body = splitHeading('WSCI35 ZJHK 060747 ' + sigmet_body)
+    assert heading == 'WSCI35 ZJHK 060747'
+    assert body == sigmet_body
+
+    parser = SigmetParser(body)
+    assert parser.firstline == 'ZJSA SIGMET 3 VALID 060755/061155 ZJHK-'
+    assert parser.originator() == 'ZJSA'
+    assert parser.renderer() == sigmet_body
+
+    taf_heading, taf_body = splitHeading('FTCI35 ZJHK 111508 CCA\nTAF AMD ZJHK 111508Z 1118/1218 04004MPS 9999 FEW030=')
+    assert taf_heading == 'FTCI35 ZJHK 111508 CCA'
+    assert taf_body == 'TAF AMD ZJHK 111508Z 1118/1218 04004MPS 9999 FEW030='
+
+    short_heading, short_body = splitHeading('WS YUSO 231205\nYUDD SIGMET 1 VALID 231210/231610 YUSO- YUDD SHANLON FIR OBSC TS=')
+    assert short_heading == 'WS YUSO 231205'
+    assert short_body == 'YUDD SIGMET 1 VALID 231210/231610 YUSO- YUDD SHANLON FIR OBSC TS='
+
+    assert splitHeading(REPORT_SIGMET) == (None, REPORT_SIGMET)
+    assert splitHeading('TAF ZJHK 111508Z 1118/1218 04004MPS 9999 FEW030=') == (
+        None,
+        'TAF ZJHK 111508Z 1118/1218 04004MPS 9999 FEW030=',
+    )
+
+
+def test_sigmet_grammar_exposes_structural_patterns():
+    from tafor.core.parsers.base import SigmetGrammar
+
+    grammar = SigmetGrammar()
+    for name in ('split', 'airport', 'fir', 'header', 'originator', 'cancel', 'entire', 'hazards'):
+        assert hasattr(grammar, name)
 
 
 def test_sigmet_accessors_return_none_for_missing_groups():

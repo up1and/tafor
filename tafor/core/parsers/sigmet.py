@@ -1,4 +1,3 @@
-import re
 import logging
 
 from tafor.core.utils.time import parseTime, parseTimez, utcnow
@@ -150,12 +149,12 @@ class SigmetParser:
 
     def __init__(self, message, created=None, firCode=None, airportCode=None, lexer=None, grammar=None, **kwargs):
         self.message = message.strip()
-        self.isAirmet = self.category() == 'AIRMET'
 
         if not grammar:
             grammar = self.grammarClass()
 
         self.grammar = grammar
+        self.isAirmet = self.category() == 'AIRMET'
         self.lexer = lexer or self.lexerClass
         self.firCode = firCode or self.fir()
         self.airportCode = airportCode or self.airport()
@@ -167,14 +166,11 @@ class SigmetParser:
 
     def _analyse(self):
         """Split the message into header line and report segments."""
-        self.heading = None
         message = self.message.replace('=', '')
-        splitPattern = re.compile(r'([A-Z]{4}-)')
-        validPattern = self.grammar.valid
 
         time = None
         valids = None
-        valid = validPattern.search(self.message)
+        valid = self.grammar.valid.search(self.message)
         if valid:
             valids = valid.groups()
             time = valid[0]
@@ -185,7 +181,7 @@ class SigmetParser:
         if valids:
             self.valids = parseTime(valids[0], self.created), parseTime(valids[1], self.created)
 
-        *lines, text = splitPattern.split(message)
+        *lines, text = self.grammar.split.split(message)
         self.firstline = ' '.join(e.strip() for e in lines)
         text = text.strip()
         self.elements = [self.lexer(e, firCode=self.firCode, airportCode=self.airportCode, isAirmet=self.isAirmet) for e in text.split('\n')]
@@ -199,18 +195,15 @@ class SigmetParser:
         return False
 
     def airport(self):
-        pattern = re.compile(r'([A-Z]{4})-')
-        match = pattern.search(self.message)
+        match = self.grammar.airport.search(self.message)
         return match.group(1) if match else None
 
     def fir(self):
-        pattern = re.compile(r'\b([A-Z]{4}(?:\s[A-Z]+)*?\s(?:FIR/UIR|FIR|CTA))\b')
-        match = pattern.search(self.message)
+        match = self.grammar.fir.search(self.message)
         return match.group(1) if match else None
 
     def category(self):
-        pattern = re.compile(r'(SIGMET|AIRMET)\s([A-Z]?\d{1,2})\sVALID')
-        match = pattern.search(self.message)
+        match = self.grammar.header.search(self.message)
         return match.group(1) if match else None
 
     def type(self):
@@ -226,29 +219,20 @@ class SigmetParser:
         return 'WS'
 
     def hazard(self):
-        patterns = [
-            ('typhoon', re.compile(r'\b(?:WC[A-Z]{2}\d{2}|TC)\b')),
-            ('ash', re.compile(r'\b(?:WV[A-Z]{2}\d{2}|VA)\b')),
-            ('ice', re.compile(r'\bICE\b')),
-            ('turb', re.compile(r'\bTURB\b')),
-            ('ts', re.compile(r'\b(?:TS|TSGR)\b')),
-        ]
-
-        for key, pattern in patterns:
+        for key, pattern in self.grammar.hazards:
             if pattern.search(self.message):
                 return key
 
         return 'other'
 
     def sequence(self):
-        pattern = re.compile(r'(SIGMET|AIRMET)\s([A-Z]?\d{1,2})\sVALID')
-        match = pattern.search(self.message)
+        match = self.grammar.header.search(self.message)
         return match.group(2) if match else None
 
     def originator(self):
-        """The unit that issued the report: the first word of the message."""
-        words = self.message.split()
-        return words[0] if words else None
+        """The unit that issued the report: the ICAO code before SIGMET/AIRMET."""
+        match = self.grammar.originator.search(self.message)
+        return match.group(1) if match else None
 
     def identity(self):
         """What this report is: the unit, the product category, the sequence
@@ -258,8 +242,7 @@ class SigmetParser:
 
     def cancelledIdentity(self):
         """The identity of the report this message cancels, or None."""
-        pattern = re.compile(r'CNL\s(SIGMET|AIRMET)\s([A-Z]?\d{1,2})\s(\d{6}/\d{6})')
-        m = pattern.search(self.message)
+        m = self.grammar.cancel.search(self.message)
         if m:
             category, sequence, valid = m.groups()
             return self.originator(), category, sequence, valid
@@ -284,7 +267,7 @@ class SigmetParser:
             'corridor': self.grammar.corridor,
             'rectangular': self.grammar.rectangulars,
             'circle': self.grammar.position,
-            'entire': re.compile('ENTIRE')
+            'entire': self.grammar.entire
         }
 
         geometries = []
@@ -387,5 +370,5 @@ class SigmetParser:
 
     def renderer(self, style='plain'):
         """Render the message as plain text or error-highlighted HTML."""
-        outputs = [self.heading, self.firstline] + [e.renderer(style) for e in self.elements if e]
+        outputs = [self.firstline] + [e.renderer(style) for e in self.elements if e]
         return joinRendered([o for o in outputs if o], style)

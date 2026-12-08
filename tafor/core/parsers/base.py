@@ -43,6 +43,23 @@ def joinRendered(outputs, style='plain'):
     return separator.join(outputs) + '='
 
 
+def splitHeading(text):
+    """Split an optional leading WMO bulletin heading from a report.
+
+    Returns ``(heading, body)`` where ``heading`` is ``None`` when the text
+    carries no WMO heading.
+    """
+    heading = re.compile(
+        r'^(?:[A-Z]{4}\d{2}|(?:WS|WC|WV|WA|FC|FT)[A-Z0-9]{0,4})\s+[A-Z]{4}\s+\d{6}(?:\s+(?:(?:AA|CC|RR)[A-Z]|COR|AMD|RTD))?(?=\s|$)'
+    )
+    text = text.strip()
+    match = heading.match(text)
+    if match:
+        return match.group(), text[match.end():].strip()
+    return None, text
+
+
+
 class Pattern:
     date = r'(0[1-9]|[12][0-9]|3[0-1])([01][0-9]|2[0-3])([0-5][0-9])'
     wind = r'00000|(VRB|0[1-9]0|[12][0-9]0|3[0-6]0)(0[1-9]|[1-4][0-9]|P49)'
@@ -69,7 +86,7 @@ class Pattern:
 class TafGrammar:
     sign = re.compile(r'\b(TAF|BECMG|(?:FM(?:\d{4}|\d{6}))|TEMPO)\b')
     amend = re.compile(r'\b(AMD|COR)\b')
-    icao = re.compile(r'\b((A|B|E|K|P|L|R|Y|U|V|Z)[A-Z]{3})\b')
+    icao = re.compile(r'\b([A-Z]{4})\b')
     timez = re.compile(r'\b(0[1-9]|[12][0-9]|3[0-1])([01][0-9]|2[0-3])([0-5][0-9])Z\b')
     period = re.compile(r'\b((?:\d{4}/\d{4})|(?:\d{6})|(?:[01][0-9]|2[0-3])(?:[01][0-9]|2[0-4]))\b')
     cnl = re.compile(r'\b(CNL)\b')
@@ -99,6 +116,21 @@ class MetarGrammar(TafGrammar):
 
 
 class SigmetGrammar:
+    split = re.compile(r'([A-Z]{4}-)')
+    airport = re.compile(r'([A-Z]{4})-')
+    fir = re.compile(r'\b([A-Z]{4}(?:\s[A-Z]+)*?\s(?:FIR/UIR|FIR|CTA))\b')
+    header = re.compile(r'(SIGMET|AIRMET)\s([A-Z]?\d{1,2})\sVALID')
+    originator = re.compile(r'\b([A-Z]{4})\s+(?:SIGMET|AIRMET)\b')
+    cancel = re.compile(r'CNL\s(SIGMET|AIRMET)\s([A-Z]?\d{1,2})\s(\d{6}/\d{6})')
+    entire = re.compile('ENTIRE')
+    hazards = [
+        ('typhoon', re.compile(r'\b(?:WC[A-Z]{2}\d{2}|TC)\b')),
+        ('ash', re.compile(r'\b(?:WV[A-Z]{2}\d{2}|VA)\b')),
+        ('ice', re.compile(r'\bICE\b')),
+        ('turb', re.compile(r'\bTURB\b')),
+        ('ts', re.compile(r'\b(?:TS|TSGR)\b')),
+    ]
+
     latitude = re.compile(r'(N|S)(90(0{2})?|[0-8]\d([0-5]\d)?)')
     longitude = re.compile(r'(E|W)(180(0{2})?|((1[0-7]\d)|(0\d{2}))([0-5]\d)?)')
     flightLevel = re.compile(r'(FL(?:[1-9]\d{2}|0[1-9]\d|00[1-9])/[1-9]\d{2})|(FL[1-9]\d{2})|(\d{4,5}FT)|(\d{4,5}M)|(SFC/FL[1-9]\d{2})')
@@ -166,6 +198,7 @@ class ParseError(ValueError):
 __all__ = [
     'renderTokens',
     'joinRendered',
+    'splitHeading',
     'Pattern',
     'TafGrammar',
     'MetarGrammar',

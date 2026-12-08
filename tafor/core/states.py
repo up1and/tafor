@@ -4,7 +4,7 @@ import logging
 from tafor.core.events import Event
 from tafor.core.geometry.projection import UnsupportedProjection, WebMercator, proj
 from tafor.core.license import LicenseService
-from tafor.core.parsers import MetarParser, SigmetParser, formatReport
+from tafor.core.parsers import MetarParser, SigmetParser
 from tafor.core.taf.spec import CurrentTaf, SpecFC, SpecFT24, SpecFT30
 from tafor.core.utils.time import utcnow
 
@@ -432,7 +432,7 @@ class SigmetMonitorService:
         repository uses to decide what is still current -- one rule for what
         "the report this cancels" means, not a second copy that drifts.
         """
-        sig = SigmetParser(formatReport(message), created=message.created)
+        sig = SigmetParser(message.text, created=message.created)
         if message.isCnl():
             target = sig.cancelledIdentity()
             for uuid, value in list(self.state.entries.items()):

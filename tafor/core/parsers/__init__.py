@@ -1,3 +1,4 @@
+from tafor.core.parsers.base import splitHeading
 from tafor.core.parsers.metar import MetarParser
 from tafor.core.parsers.sigmet import SigmetParser
 from tafor.core.parsers.taf import TafParser, TafValidator
@@ -25,4 +26,5 @@ __all__ = [
     'TyphoonAdvisoryParser',
     'AshAdvisoryParser',
     'formatReport',
+    'splitHeading',
 ]

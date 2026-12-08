@@ -672,7 +672,7 @@ class SigmetFeature(Feature):
             return None
 
         try:
-            parser = SigmetParser(formatReport(message), created=message.created)
+            parser = SigmetParser(message.text, created=message.created)
             geos = parser.geo(self.context.layer.boundaries(), trim=True)
             return geos if geos['features'] else None
         except Exception as e:
@@ -743,7 +743,7 @@ class SigmetFeature(Feature):
 
     def setReminder(self, message, enabled):
         if enabled:
-            parser = SigmetParser(formatReport(message), created=message.created)
+            parser = SigmetParser(message.text, created=message.created)
             self.context.sigmet.add(message.uuid, parser, parser.expired())
         else:
             self.context.sigmet.remove(message.uuid)

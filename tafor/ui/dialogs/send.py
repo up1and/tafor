@@ -109,7 +109,7 @@ class SigmetMessageComposer(MessageComposer):
         try:
             parser = SigmetParser(message.text, created=message.created)
             html = parser.renderer(style='html')
-            if message.heading is None:
+            if not message.heading:
                 html = '<p>{}</p>'.format(html)
             else:
                 html = '<p>{}<br/>{}</p>'.format(message.heading, html)

@@ -20,7 +20,7 @@ class BaseChannel:
     def buildText(self, message, category):
         heading = self.conf.trendIdentifier if category == 'TREND' else message.heading
         spacer = ' ' if category == 'TREND' else '\n'
-        return spacer.join([heading, message.text])
+        return spacer.join(filter(None, [heading, message.text]))
 
     def buildParams(self, message, priority=None, address=None):
         raise NotImplementedError
