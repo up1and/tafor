@@ -202,6 +202,22 @@ def test_file_channel_ftp_params_fallback_to_now():
     assert match.group(1) == match.group(2)
 
 
+def test_file_channel_ftp_params_wraps_sequence_to_match_telegram_heading():
+    conf = makeConf()
+    conf.values['fileSequenceNumber'] = '1005'
+    channel = FileChannel(conf)
+
+    ftp = channel.ftpParams()
+    telegram = channel.generate(FakeMessage())
+
+    assert ftp['filename'].endswith(',00005.txt')
+    assert telegram.toString().startswith('ZCZC 005')
+
+    conf.values['fileSequenceNumber'] = '1000'
+    assert channel.ftpParams()['filename'].endswith(',00000.txt')
+    assert channel.generate(FakeMessage()).toString().startswith('ZCZC 000')
+
+
 def test_can_resend_window():
     now = datetime.datetime.utcnow()
     fresh = FakeMessage(created=now - datetime.timedelta(hours=1))

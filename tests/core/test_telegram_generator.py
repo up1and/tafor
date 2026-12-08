@@ -3,6 +3,8 @@
 import datetime
 import json
 
+import pytest
+
 from tafor.core.telegram.generator import (
     AFTNDecoder,
     AFTNMessageGenerator,
@@ -99,6 +101,25 @@ def test_the_sequence_number_advances_with_each_address_group():
     assert headings == ['ZCZC A0001', 'ZCZC A0002', 'ZCZC A0003']
 
 
+def test_the_sequence_number_wraps_across_address_groups():
+    generator = aftn(
+        number=9999,
+        sequenceLength=4,
+        address='A1B2C3D4 E5F6G7H8',
+        maxSendAddress=1,
+    )
+
+    headings = [message.split(CRLF)[0] for message in generator.messages]
+    assert headings == ['ZCZC A9999', 'ZCZC A0000']
+    assert generator.number == 1
+
+
+@pytest.mark.parametrize('address', ['', '   ', None])
+def test_aftn_rejects_empty_address(address):
+    with pytest.raises(ValueError, match='AFTN address cannot be empty'):
+        aftn(address=address)
+
+
 def test_messages_are_joined_by_four_line_breaks():
     generator = aftn(address='A1B2C3D4 E5F6G7H8 I9J0K1L2', maxSendAddress=2)
 
@@ -124,6 +145,16 @@ def test_a_file_message_serialises_to_the_same_string():
     generator = FileMessageGenerator('TEXT=', number=1)
 
     assert generator.toJson() == generator.toString()
+
+
+def test_a_file_message_wraps_sequence_number():
+    boundary = FileMessageGenerator('TEXT=', number=999)
+    assert boundary.toString().split(CRLF)[0] == 'ZCZC 999'
+    assert boundary.number == 0
+
+    wrapped = FileMessageGenerator('TEXT=', number=1005)
+    assert wrapped.toString().split(CRLF)[0] == 'ZCZC 005'
+    assert wrapped.number == 6
 
 
 def test_the_decoder_reads_back_what_the_generator_wrote():

@@ -93,9 +93,13 @@ class AFTNMessageGenerator:
 
     def generate(self):
         """Lay out the messages in AFTN telegram form."""
-        self.number = self.number % (10 ** self.sequenceLength)
+        groups = list(self.divideAddress(self.address))
+        if not groups:
+            raise ValueError('AFTN address cannot be empty')
 
-        groups = self.divideAddress(self.address)
+        limit = 10 ** self.sequenceLength
+        self.number %= limit
+
         time = self.time.strftime('%d%H%M')
 
         origin = ' '.join([time, self.originator])
@@ -108,7 +112,7 @@ class AFTNMessageGenerator:
             lines = [heading, address, origin] + self.texts + [''] * 3 + [ending]
             lines = linewrap(lines, self.maxLineChar)
             self.messages.append(self.lineBreak.join(lines))
-            self.number += 1
+            self.number = (self.number + 1) % limit
 
     def divideAddress(self, address):
         """Split the addresses into groups of maxSendAddress.
@@ -123,17 +127,17 @@ class AFTNMessageGenerator:
             for i in range(0, len(lists), n):
                 yield lists[i:i + n]
 
-        items = address.split()
+        items = (address or '').split()
         return chunks(items, self.maxSendAddress)
 
 
 class FileMessageGenerator:
 
-    def __init__(self, text, number=1, maxLineChar=69, **kwargs):
+    def __init__(self, text, number=1, maxLineChar=69, sequenceLength=3, **kwargs):
         self.texts = text.split('\n')
         self.number = int(number)
         self.maxLineChar = maxLineChar
-        self.sequenceLength = 3
+        self.sequenceLength = int(sequenceLength)
         self.lineBreak = '\r\n'
         self.generate()
 
@@ -145,13 +149,14 @@ class FileMessageGenerator:
 
     def generate(self):
         """Lay out the message in file form."""
-        self.number = self.number % (10 ** self.sequenceLength)
+        limit = 10 ** self.sequenceLength
+        self.number %= limit
         ending = 'NNNN'
         heading = ' '.join(['ZCZC', str(self.number).zfill(self.sequenceLength)])
         lines = [heading] + self.texts + [''] * 3 + [ending]
         lines = linewrap(lines, self.maxLineChar)
         self.message = self.lineBreak.join(lines)
-        self.number += 1
+        self.number = (self.number + 1) % limit
 
 
 class AFTNDecoder:

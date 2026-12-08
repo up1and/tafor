@@ -76,9 +76,10 @@ class FileChannel(BaseChannel):
 
     def ftpParams(self, valids=None):
         valids = valids or (utcnow(), utcnow())
+        number = int(self.conf.get(self.counterKey)) % 1000
         return {
             'url': self.conf.ftpHost,
-            'filename': fileMessageName(self.conf.airport, valids, self.conf.get(self.counterKey)),
+            'filename': fileMessageName(self.conf.airport, valids, number),
         }
 
 
