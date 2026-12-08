@@ -43,7 +43,7 @@ class Repository:
             query = query.filter(model.created > since)
 
         if keywords:
-            words = [model.text.like('%' + word + '%') for word in keywords]
+            words = [model.text.contains(word, autoescape=True) for word in keywords]
             query = query.filter(and_(*words))
 
         return query
@@ -88,7 +88,7 @@ class TafRepository(Repository):
         ``save()`` stays the only writer on the ingest path.
         """
         heading, body = splitHeading(message)
-        recent = now - datetime.timedelta(hours=32)
+        recent = now - datetime.timedelta(hours=36)
         tafs = session.query(Taf).filter(Taf.type == type, Taf.created > recent).all()
 
         for taf in tafs:
@@ -102,7 +102,7 @@ class TafRepository(Repository):
 
         return Taf(type=type, heading=heading, text=body, source='api', confirmed=now)
 
-    def hasRecent(self, period, hours=32):
+    def hasRecent(self, period, hours=36):
         recent = utcnow() - datetime.timedelta(hours=hours)
         with self.database.session() as session:
             return session.query(Taf).filter(
@@ -111,7 +111,7 @@ class TafRepository(Repository):
     def amendCount(self, period, modifier):
         """How many messages with this marker have already been sent for this
         period. The notation built from the count lives in core/taf/compose.py."""
-        recent = utcnow() - datetime.timedelta(hours=24)
+        recent = utcnow() - datetime.timedelta(hours=36)
         with self.database.session() as session:
             query = session.query(Taf).filter(Taf.text.contains(period), Taf.created > recent)
             return query.filter(Taf.text.contains(modifier)).count()
@@ -131,10 +131,11 @@ class TafRepository(Repository):
         currentTaf = CurrentTaf(spec)
         period = currentTaf.period()
 
-        expired = utcnow() - datetime.timedelta(hours=32)
+        expired = utcnow() - datetime.timedelta(hours=36)
 
         with self.database.session() as session:
             recent = session.query(Taf).filter(
+                Taf.type == currentTaf.spec.designator,
                 Taf.text.contains(period),
                 ~Taf.text.contains('AMD'),
                 ~Taf.text.contains('COR'),
@@ -346,22 +347,19 @@ class MessageRepository(Repository):
 
         return [message for message, _ in staged]
 
-    def recent(self, spec, since, includeSigmet=False, currentSigmets=None):
+    def recent(self, spec, since):
         with self.database.session() as session:
             taf = session.query(Taf).filter(Taf.created > since, Taf.type == spec).order_by(Taf.created.desc()).first()
-            trend = session.query(Trend).order_by(Trend.created.desc()).first()
+            trend = session.query(Trend).filter(Trend.created > since).order_by(Trend.created.desc()).first()
             metar = session.query(Metar).filter(Metar.created > since).order_by(Metar.created.desc()).first()
 
         if trend and trend.isNosig():
             trend = None
 
-        sigmets = currentSigmets if includeSigmet and currentSigmets else []
-
         return {
             'taf': taf,
             'trend': trend,
             'metar': metar,
-            'sigmets': sigmets,
         }
 
     def add(self, message):

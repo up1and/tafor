@@ -96,7 +96,7 @@ class TestTafRepository:
 
     def test_save_ignores_outdated_message(self, database):
         repos = Repositories(database)
-        created = datetime.datetime.utcnow() - datetime.timedelta(hours=33)
+        created = datetime.datetime.utcnow() - datetime.timedelta(hours=36)
         with database.session() as session:
             add(session, Taf, type='FC', text=TAF_TEXT, source='api', created=created)
 
@@ -149,7 +149,7 @@ class TestTafRepository:
 
     def test_has_recent_respects_window(self, database):
         repos = Repositories(database)
-        created = datetime.datetime.utcnow() - datetime.timedelta(hours=33)
+        created = datetime.datetime.utcnow() - datetime.timedelta(hours=37)
         with database.session() as session:
             add(session, Taf, type='FC', text=TAF_TEXT, created=created)
 
@@ -178,6 +178,17 @@ class TestTafRepository:
 
         assert repos.taf.amendCount('0606/0712', 'COR') == 1
         assert repos.taf.amendCount('0606/0712', 'AMD') == 0
+
+    def test_amend_count_covers_ft30_lifetime(self, database):
+        repos = Repositories(database)
+        now = datetime.datetime.utcnow()
+        with database.session() as session:
+            add(session, Taf, type='FT', text='TAF AMD ZPPP 060500Z 0606/0712 32008G15MPS=',
+                created=now - datetime.timedelta(hours=30))
+            add(session, Taf, type='FT', text='TAF AMD ZPPP 060500Z 0606/0712 32012MPS=',
+                created=now - datetime.timedelta(hours=37))
+
+        assert repos.taf.amendCount('0606/0712', 'AMD') == 1
 
 
 class TestTafRepositoryStatus:
@@ -259,6 +270,18 @@ class TestTafRepositoryStatus:
                   created=MOMENT - datetime.timedelta(hours=1))
 
         assert repos.taf.status(SpecFC)['cancelled'] is False
+
+    def test_status_filters_recent_by_spec_designator(self, repos, database):
+        with database.session() as session:
+            add(session, Taf, type='FT',
+                text=TAF_TEXT.replace('0606/0712', PERIOD),
+                created=MOMENT - datetime.timedelta(hours=1),
+                confirmed=MOMENT - datetime.timedelta(minutes=30))
+
+        status = repos.taf.status(SpecFC)
+
+        assert status['message'] is None
+        assert status['confirmed'] is False
 
 
 class TestMetarRepository:
@@ -586,7 +609,7 @@ class TestMessageRepository:
         assert recent['taf'].text == TAF_TEXT
         assert recent['metar'].text == METAR_TEXT
         assert recent['trend'].text == 'BECMG 1418 9999 NSW='
-        assert recent['sigmets'] == []
+        assert set(recent.keys()) == {'taf', 'trend', 'metar'}
 
     def test_recent_drops_nosig_trend(self, database):
         repos = Repositories(database)
@@ -597,25 +620,16 @@ class TestMessageRepository:
 
         assert recent['trend'] is None
 
-    def test_recent_passes_through_current_sigmets(self, database):
+    def test_recent_ignores_trend_older_than_since(self, database):
         repos = Repositories(database)
-        sigmet = Sigmet(type='WS', text=SIGMET_ACTIVE)
+        now = datetime.datetime.utcnow()
+        with database.session() as session:
+            add(session, Trend, text='BECMG 1418 9999 NSW=',
+                created=now - datetime.timedelta(hours=25))
 
-        recent = repos.message.recent(
-            'FC', since=datetime.datetime.utcnow() - datetime.timedelta(hours=24),
-            includeSigmet=True, currentSigmets=[sigmet])
+        recent = repos.message.recent('FC', since=now - datetime.timedelta(hours=24))
 
-        assert recent['sigmets'] == [sigmet]
-
-    def test_recent_without_sigmet_flag(self, database):
-        repos = Repositories(database)
-        sigmet = Sigmet(type='WS', text=SIGMET_ACTIVE)
-
-        recent = repos.message.recent(
-            'FC', since=datetime.datetime.utcnow() - datetime.timedelta(hours=24),
-            currentSigmets=[sigmet])
-
-        assert recent['sigmets'] == []
+        assert recent['trend'] is None
 
     def test_add_persists_transient_model(self, database):
         repos = Repositories(database)
@@ -693,6 +707,25 @@ class TestMessageRepository:
             assert repos.message.save({'SA': METAR_TEXT}) == []
 
         assert caplog.text == ''
+
+
+class TestRepositoryQuery:
+
+    def test_queryset_escapes_like_wildcards_in_keywords(self, database):
+        repos = Repositories(database)
+        now = datetime.datetime.utcnow()
+        with database.session() as session:
+            add(session, Taf, type='FT', text='TAF ZPPP 060500Z 0606/0712 50% A_B=', created=now)
+            add(session, Taf, type='FT', text='TAF ZPPP 060500Z 0606/0712 5000 A1B=', created=now)
+
+        percent = repos.message.paginated(Taf, keywords=['%'])
+        assert [item.text for item in percent.items] == ['TAF ZPPP 060500Z 0606/0712 50% A_B=']
+
+        underscore = repos.message.paginated(Taf, keywords=['A_B'])
+        assert [item.text for item in underscore.items] == ['TAF ZPPP 060500Z 0606/0712 50% A_B=']
+
+        slash = repos.message.paginated(Taf, keywords=['0606/0712'])
+        assert len(slash.items) == 2
 
 
 if __name__ == '__main__':
