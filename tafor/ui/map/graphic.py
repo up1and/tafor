@@ -7,9 +7,10 @@ import shapely.geometry
 from shapely.affinity import scale
 
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGraphicsView, QGraphicsScene, QRubberBand,
-    QStyleOptionGraphicsItem, QPushButton, QLabel, QMenu, QActionGroup, QAction, QWidgetAction, QSlider, QSpacerItem, QSizePolicy)
-from PyQt5.QtGui import QFontMetrics, QPainter
-from PyQt5.QtCore import QCoreApplication, Qt, QRect, QRectF, QSize, pyqtSignal
+    QStyleOptionGraphicsItem, QPushButton, QLabel, QMenu, QActionGroup, QAction, QSlider,
+    QSpacerItem, QSizePolicy)
+from PyQt5.QtGui import QColor, QFontMetrics, QPainter
+from PyQt5.QtCore import QCoreApplication, Qt, QPoint, QRect, QRectF, QSize, pyqtSignal
 
 from tafor.core.geometry import geojson
 from tafor.core.geometry.coordinate import degTodms
@@ -625,6 +626,26 @@ class LayerInfoOverlay(QWidget):
             self.verticalLayout.addWidget(label)
 
 
+class OpacityBubble(QWidget):
+    """The opacity slider, on demand: a popup instead of a menu row."""
+
+    def __init__(self, slider, parent=None):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.addWidget(slider)
+
+    def paintEvent(self, event):
+        # the area banner's own wash: rgba(0, 0, 0, 0.35) with a 3 px radius
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 89))
+        painter.drawRoundedRect(self.rect(), 3, 3)
+
+
 class PreviewPanel(QWidget):
 
     def __init__(self, parent=None, projection=None, boundaries=None):
@@ -668,6 +689,9 @@ class SketchPanel(QWidget):
     overlapChanged = pyqtSignal(str)
     modeChanged = pyqtSignal(str)
     refreshClicked = pyqtSignal()
+
+    #: gap between the toolbar's bottom edge and the opacity bubble under it
+    bubbleGap = 5
     layerSelectionChanged = pyqtSignal(list)
     trimChanged = pyqtSignal(bool)
 
@@ -709,6 +733,10 @@ class SketchPanel(QWidget):
         self.layerButton = QPushButton(self)
         self.layerButton.setText(QCoreApplication.translate('Editor', 'Layer'))
 
+        self.opacityButton = QPushButton(self)
+        self.opacityButton.setText(QCoreApplication.translate('Editor', 'Opacity'))
+        self.opacityButton.hide()
+
         self.overlapButton = QPushButton(self)
         self.overlapButton.setEnabled(False)
         self.overlapButton.setText(QCoreApplication.translate('Editor', 'Overlap'))
@@ -722,16 +750,22 @@ class SketchPanel(QWidget):
         self.toolbarLayout.setSpacing(0)
         self.toolbarLayout.setContentsMargins(0, 0, 0, 0)
         self.toolbarLayout.addStretch()
+
+        self.toolbarLayout.addWidget(self.opacityButton)
         self.toolbarLayout.addWidget(self.refreshButton)
         self.toolbarLayout.addWidget(self.layerButton)
         self.toolbarLayout.addWidget(self.overlapButton)
         self.toolbarLayout.addWidget(self.modeButton)
 
-        self.opacitySlider = QSlider(Qt.Horizontal, self)
-        self.opacitySlider.setMinimum(0)
+
+        self.opacitySlider = QSlider(Qt.Horizontal)
+        self.opacitySlider.setMinimum(1)
         self.opacitySlider.setMaximum(10)
+        self.opacitySlider.setSingleStep(1)
+        self.opacitySlider.setPageStep(1)
         self.opacitySlider.setValue(5)
-        self.opacitySlider.hide()
+        self.opacitySlider.setFixedWidth(140)
+        self.opacityBubble = OpacityBubble(self.opacitySlider, self)
 
         self.positionLabel = OutlinedLabel(self)
         self.positionLabel.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -753,6 +787,7 @@ class SketchPanel(QWidget):
         self.modeButton.clicked.connect(self.updateOverlapButton)
         self.overlapButton.toggled.connect(self.handleOverlap)
         self.refreshButton.clicked.connect(self.refreshClicked.emit)
+        self.opacityButton.clicked.connect(self.showOpacityBubble)
         self.canvas.mouseMoved.connect(self.updatePositionLabel)
         self.canvas.interacted.connect(self.handleInteraction)
         for sketch in self.canvas.sketchManager:
@@ -922,11 +957,6 @@ class SketchPanel(QWidget):
         self.layerMenu.addSeparator()
         self.layerButton.setMenu(self.layerMenu)
 
-        # The opacity slider reaches the menu through one reusable action:
-        # building a fresh QWidgetAction per rebuild would hand the slider back
-        # and forth between actions that are about to be discarded.
-        self.opacitySliderAction = QWidgetAction(self)
-        self.opacitySliderAction.setDefaultWidget(self.opacitySlider)
         # everything ``updateLayerMenu`` appends, so the next rebuild can take
         # it back out again
         self.layerItems = []
@@ -960,6 +990,8 @@ class SketchPanel(QWidget):
             action.setEnabled(enabled)
             action.setChecked(enabled and action.text() in selectedSet)
 
+        self.updateOpacityControl()
+
     def rebuildLayerActions(self, layers):
         for item in self.layerItems:
             self.layerMenu.removeAction(item)
@@ -980,12 +1012,30 @@ class SketchPanel(QWidget):
 
             self.layerItems.append(self.layerMenu.addSeparator())
 
-        if 'mixed' in layers and layers['mixed']:
-            self.layerMenu.addAction(self.opacitySliderAction)
-            self.opacitySlider.show()
-            self.layerItems.append(self.opacitySliderAction)
-        else:
-            self.opacitySlider.hide()
+    def updateOpacityControl(self):
+        """Offer the opacity button only while a mixed layer is really on."""
+        active = any(
+            action.isChecked() and action.isEnabled()
+            for action in self.mixedBackgroundLayerActionGroup.actions()
+        )
+        self.opacityButton.setVisible(active)
+        # the toolbar is right-aligned, so gaining or losing the button moves
+        # it; re-place it now instead of waiting for the next resize
+        self.positionOverlays()
+
+        if not active:
+            self.opacityBubble.hide()
+
+    def showOpacityBubble(self):
+        """Toggle the slider just under the toolbar, aligned with its left edge."""
+        if not self.opacityBubble.isHidden():
+            self.opacityBubble.hide()
+            return
+
+        self.opacityBubble.setFixedSize(self.opacityBubble.sizeHint())
+        anchor = self.mapToGlobal(QPoint(self.toolbar.x(), self.toolbar.geometry().bottom() + self.bubbleGap))
+        self.opacityBubble.move(anchor)
+        self.opacityBubble.show()
 
     def handleTrimShapes(self, checked):
         self.trimShapes = checked
@@ -998,6 +1048,11 @@ class SketchPanel(QWidget):
     def changeLayer(self, action):
         actions = self.backgroundLayerActionGroup.actions() + self.mixedBackgroundLayerActionGroup.actions()
         selected = [item.text() for item in actions if item.isChecked()]
+
+        # the toggle is view state: react to it now instead of waiting for the
+        # selection to come back through the presenter
+        self.updateOpacityControl()
+
         if selected != self.selectedLayers:
             self.layerSelectionChanged.emit(selected)
 
@@ -1108,6 +1163,7 @@ class SketchPanel(QWidget):
         self.updateOverlapButton()
 
     def updateMixedBackgroundOpacity(self, value):
+        # the slider runs 1..10, so the scale is 10 %..100 %
         value = value / 10
         self.canvas.setMixedBackgroundOpacity(value)
 
@@ -1115,6 +1171,11 @@ class SketchPanel(QWidget):
         self.canvas.drawCoastline()
 
     def resizeEvent(self, event):
+        self.positionOverlays()
+
+        super().resizeEvent(event)
+
+    def positionOverlays(self):
         # float the overlays over the corners, inset from the window edges;
         # raise them above the canvas so they receive mouse events.
         inset = 10
@@ -1132,8 +1193,6 @@ class SketchPanel(QWidget):
         # location banner centered, deliberately floated above the bottom edge
         self.locationBanner.move((self.width() - self.locationBanner.width()) // 2,
                                   self.height() - self.locationBanner.height() - 75)
-
-        super().resizeEvent(event)
 
     def load(self):
         self.canvas.redraw()

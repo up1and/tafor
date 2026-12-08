@@ -6,7 +6,7 @@ rectangular/entire), SketchPanel helpers and background opacity handling.
 
 import pytest
 import shapely.geometry
-from PyQt5.QtCore import QEvent, QObject, QPointF, QPoint, QRect, QRectF, QSize, QSizeF, Qt
+from PyQt5.QtCore import QEvent, QPointF, QPoint, QRect, QRectF, QSize, QSizeF, Qt
 from PyQt5.QtGui import QMouseEvent, QResizeEvent, QWheelEvent
 from PyQt5.QtWidgets import QPushButton
 
@@ -1052,28 +1052,72 @@ class TestLayerSelectMenu:
         assert self.action(panel, 'MixedOk').isEnabled() is True
         assert self.action(panel, 'MixedBad').isEnabled() is False
 
-    def test_mixed_layer_rebuild_does_not_show_opacity_slider_as_top_level_window(self, presenter, panel, context):
-        class TopLevelShowSpy(QObject):
-            def __init__(self, target):
-                super().__init__(target)
-                self.shows = []
+    def test_the_opacity_slider_lives_in_the_bubble_not_on_the_panel(self, presenter, panel, context):
+        assert panel.opacitySlider.parent() is panel.opacityBubble
+        assert panel.opacityBubble.isWindow() is True
 
-            def eventFilter(self, obj, event):
-                if event.type() == QEvent.Show and obj.isWindow():
-                    self.shows.append(obj)
-                return False
-
-        spy = TopLevelShowSpy(panel.opacitySlider)
-        panel.opacitySlider.installEventFilter(spy)
-
+    def select_mixed_layer(self, context):
         context.layer.setLayer([
             {'name': 'SatA', 'overlay': 'standalone', 'proj': 'webmerc', 'image': b'x', 'extent': [100, 10, 130, 30]},
             {'name': 'MixedA', 'overlay': 'mixed', 'proj': 'webmerc', 'image': b'y', 'extent': [100, 10, 130, 30]},
         ])
 
-        assert spy.shows == []
-        assert panel.opacitySlider.parent() is panel.layerMenu
-        assert panel.opacitySlider.isHidden() is False
+    def test_the_opacity_button_follows_a_selected_mixed_layer(self, presenter, panel, context):
+        self.select_mixed_layer(context)
+
+        # merely offering a mixed layer in the menu changes nothing: the button
+        # would only lead to a slider dimming an overlay that is not drawn
+        assert panel.opacityButton.isHidden() is True
+
+        self.action(panel, 'MixedA').trigger()
+
+        assert panel.opacityButton.isHidden() is False
+
+        self.action(panel, 'MixedA').trigger()
+
+        assert panel.opacityButton.isHidden() is True
+        assert panel.opacityBubble.isHidden() is True
+
+    def test_the_opacity_button_opens_the_bubble(self, presenter, panel, context):
+        self.select_mixed_layer(context)
+        self.action(panel, 'MixedA').trigger()
+        assert panel.opacityBubble.isHidden() is True
+
+        panel.opacityButton.click()
+
+        assert panel.opacityBubble.isHidden() is False
+
+    def test_the_bubble_sits_flush_under_the_toolbar_and_fits_the_slider(self, presenter, panel, context):
+        # a window's pos() only reports screen coordinates once it is shown
+        panel.resize(800, 600)
+        panel.show()
+        self.select_mixed_layer(context)
+        self.action(panel, 'MixedA').trigger()
+
+        panel.opacityButton.click()
+
+        # the bubble is a top-level window, so this is a screen position
+        expected = panel.mapToGlobal(
+            QPoint(panel.toolbar.x(), panel.toolbar.geometry().bottom() + panel.bubbleGap))
+        assert panel.opacityBubble.pos() == expected
+        # the slider fills the bubble, which adds only the 5 px padding of the
+        # banner-style wash around it
+        assert panel.opacityBubble.size() == panel.opacitySlider.size() + QSize(10, 10)
+
+    def test_the_bubble_slider_reaches_the_background_opacity(self, presenter, panel, context):
+        self.select_mixed_layer(context)
+        self.action(panel, 'MixedA').trigger()
+        panel.opacityButton.click()
+
+        panel.opacitySlider.setValue(8)
+
+        assert panel.canvas.backgroundOpacity == 0.8
+
+        # the slider cannot reach zero: 10 % is the floor
+        panel.opacitySlider.setValue(0)
+
+        assert panel.opacitySlider.value() == 1
+        assert panel.canvas.backgroundOpacity == 0.1
 
 
 class TestLoadCoastlineCache:
