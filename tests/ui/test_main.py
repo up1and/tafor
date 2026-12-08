@@ -1118,18 +1118,34 @@ class TestSigmetFeature:
         assert bells == [(entry.uuid, True), (entry.uuid, False)]
         assert alerts.cancelled == ['sigmet']
 
-    def test_sigmet_reminder_dismiss_and_snooze(self, sigmet, alerts, remind_conf, context):
+    def test_set_reminder_without_expiry_does_not_light_bell(self, sigmet, context):
+        bells = []
+        sigmet.bellChanged.connect(lambda u, e: bells.append((u, e)))
+        entry = Sigmet(uuid='sig-no-expiry', type='WS',
+                       heading='WSCI35 ZJHK 100930',
+                       text='ZJSA SANYA FIR OBSC TS=')
+
+        sigmet.setReminder(entry, True)
+
+        assert entry.uuid not in context.sigmet.entries
+        assert bells == []
+
+    def test_sigmet_reminder_dismiss_and_snooze(
+            self, sigmet, alerts, remind_conf, context, frozen_time, time_machine):
         bells = []
         sigmet.bellChanged.connect(lambda u, e: bells.append((u, e)))
 
+        expiry = frozen_time - datetime.timedelta(minutes=10)
         due1 = Sigmet(uuid='sig-1', type='WS',
-                      heading='WSCI35 ZJHK 100930',
-                      text='ZJSA SIGMET 1 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR OBSC TS=')
+                      heading='WSCI35 ZJHK 100730',
+                      text='ZJSA SIGMET 1 VALID 100730/100750 ZJHK-\nZJSA SANYA FIR OBSC TS=',
+                      created=frozen_time)
         due2 = Sigmet(uuid='sig-2', type='WS',
-                      heading='WSCI35 ZJHK 100930',
-                      text='ZJSA SIGMET 2 VALID 100930/101430 ZJHK-\nZJSA SANYA FIR EMBD TS=')
-        context.sigmet.add(due1.uuid, SigmetParser(due1.text, created=due1.created), MOMENT)
-        context.sigmet.add(due2.uuid, SigmetParser(due2.text, created=due2.created), MOMENT)
+                      heading='WSCI35 ZJHK 100730',
+                      text='ZJSA SIGMET 2 VALID 100730/100750 ZJHK-\nZJSA SANYA FIR EMBD TS=',
+                      created=frozen_time)
+        context.sigmet.add(due1.uuid, SigmetParser(due1.text, created=due1.created), expiry)
+        context.sigmet.add(due2.uuid, SigmetParser(due2.text, created=due2.created), expiry)
 
         sigmet.check()
         assert 'SIGMET 1' in alerts.reminders['sigmet'][0]
@@ -1140,8 +1156,48 @@ class TestSigmetFeature:
         # Next overdue SIGMET surfaces right away
         assert 'SIGMET 2' in alerts.reminders['sigmet'][0]
 
+        alerts.reminders.clear()
         sigmet.snooze()
-        assert context.sigmet.entries[due2.uuid]['time'] == MOMENT + datetime.timedelta(minutes=5)
+        assert sigmet.activeReminder is None
+        assert 'sigmet' not in alerts.reminders
+        assert context.sigmet.entries[due2.uuid]['time'] == (
+            frozen_time + datetime.timedelta(
+                minutes=context.sigmet.state.aheadMinutes + remind_conf.remindSnoozeMinutes
+            )
+        )
+
+        time_machine.move_to(
+            frozen_time + datetime.timedelta(minutes=remind_conf.remindSnoozeMinutes, seconds=1),
+            tick=False,
+        )
+        sigmet.check()
+        assert 'SIGMET 2' in alerts.reminders['sigmet'][0]
+
+    def test_snooze_surfaces_next_overdue_sigmet_without_retriggering_late_entry(
+            self, sigmet, alerts, remind_conf, context, frozen_time):
+        expiry = frozen_time - datetime.timedelta(minutes=10)
+        due1 = Sigmet(uuid='sig-1', type='WS',
+                      heading='WSCI35 ZJHK 100730',
+                      text='ZJSA SIGMET 1 VALID 100730/100750 ZJHK-\nZJSA SANYA FIR OBSC TS=',
+                      created=frozen_time)
+        due2 = Sigmet(uuid='sig-2', type='WS',
+                      heading='WSCI35 ZJHK 100730',
+                      text='ZJSA SIGMET 2 VALID 100730/100750 ZJHK-\nZJSA SANYA FIR EMBD TS=',
+                      created=frozen_time)
+        context.sigmet.add(due1.uuid, SigmetParser(due1.text, created=due1.created), expiry)
+        context.sigmet.add(due2.uuid, SigmetParser(due2.text, created=due2.created), expiry)
+
+        sigmet.check()
+        assert 'SIGMET 1' in alerts.reminders['sigmet'][0]
+
+        alerts.reminders.clear()
+        sigmet.snooze()
+        assert 'SIGMET 2' in alerts.reminders['sigmet'][0]
+
+        alerts.reminders.clear()
+        sigmet.snooze()
+        assert sigmet.activeReminder is None
+        assert 'sigmet' not in alerts.reminders
 
     def test_sigmet_reminder_returns_when_switch_is_off(self, sigmet, alerts, remind_conf, context):
         due = Sigmet(type='WS', heading='WSCI35 ZJHK 100930',

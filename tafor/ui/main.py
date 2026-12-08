@@ -735,16 +735,21 @@ class SigmetFeature(Feature):
         if self.activeReminder is not None:
             due = self.activeReminder
             self.activeReminder = None
+            ahead = datetime.timedelta(minutes=self.context.sigmet.state.aheadMinutes)
+            base = max(due['time'], utcnow() + ahead)
             self.context.sigmet.update(
                 due['uuid'],
-                due['time'] + datetime.timedelta(minutes=self.conf.remindSnoozeMinutes),
+                base + datetime.timedelta(minutes=self.conf.remindSnoozeMinutes),
             )
             self.check()
 
     def setReminder(self, message, enabled):
         if enabled:
             parser = SigmetParser(message.text, created=message.created)
-            self.context.sigmet.add(message.uuid, parser, parser.expired())
+            expired = parser.expired()
+            if expired is None:
+                return
+            self.context.sigmet.add(message.uuid, parser, expired)
         else:
             self.context.sigmet.remove(message.uuid)
             if self.activeReminder is not None and self.activeReminder['uuid'] == message.uuid:
