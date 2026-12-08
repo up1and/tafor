@@ -25,7 +25,7 @@ def spySignals(sender):
     received = []
     sender.backed.connect(lambda: received.append('backed'))
     sender.closed.connect(lambda: received.append('closed'))
-    sender.succeeded.connect(lambda ok: received.append('succeeded'))
+    sender.saved.connect(lambda: received.append('saved'))
     return received
 
 
@@ -143,7 +143,7 @@ class TestNewMessageSend:
         assert not sender.printButton.isVisibleTo(sender)
         assert sender.badge.isVisibleTo(sender)
 
-        with qtbot.waitSignal(sender.succeeded):
+        with qtbot.waitSignal(sender.saved):
             sender.presenter.send()
             transmission.finish('')
 
@@ -210,14 +210,16 @@ class TestNewMessageSend:
         assert conf.get('fileSequenceNumber') == '1'
 
     def test_send_failure_then_resend(self, sender, transmission, answers, read_fixture):
+        received = spySignals(sender)
         message = makeTaf(read_fixture)
         sender.receive(message)
 
         sender.presenter.send()
         transmission.finish('serial port offline')
 
-        # One error popup, 'Send Failed' title, Resend appears
+        # One error popup, 'Send Failed' title, Resend appears, failed record triggers saved
         assert answers['errors'] == ['serial port offline']
+        assert received == ['saved']
         assert sender.rawGroup.isVisibleTo(sender)
         assert sender.rawGroup.title() == 'Send Failed'
         assert not sender.sendButton.isVisibleTo(sender)
@@ -230,14 +232,14 @@ class TestNewMessageSend:
         sender.presenter.send()
         transmission.finish('')
 
+        assert received == ['saved', 'saved']
         assert sender.rawGroup.title() == 'Data has been sent to the serial port'
         assert not sender.resendButton.isVisibleTo(sender)
         assert sender.conf.get('channelSequenceNumber') == '2'
         assert message.created > datetime.datetime.utcnow() - datetime.timedelta(seconds=10)
 
-        received = spySignals(sender)
         sender.cancel()
-        assert received == ['closed']
+        assert received == ['saved', 'saved', 'closed']
 
     def test_cancel_before_send_backs_to_editor(self, sender, read_fixture):
         sender.receive(makeTaf(read_fixture))
@@ -288,6 +290,7 @@ class TestNewMessageSend:
         assert sender.windowTitle() == 'Send Message'
 
     def test_stale_result_discarded(self, sender, transmission, answers, read_fixture):
+        received = spySignals(sender)
         first = makeTaf(read_fixture)
         sender.receive(first)
         sender.presenter.send()
@@ -296,10 +299,26 @@ class TestNewMessageSend:
         transmission.finish('boom')
 
         # The result belongs to the replaced session: the transmission is
-        # still archived (it happened), but the display is not touched
+        # still archived and announced (it happened), while the display stays put
         assert first.id is not None
+        assert received == ['saved']
         assert answers['errors'] == []
         assert sender.sendButton.isVisibleTo(sender)
+
+    def test_generation_failure_does_not_emit_saved(self, sender, answers, read_fixture, monkeypatch):
+        received = spySignals(sender)
+        message = makeTaf(read_fixture)
+        sender.receive(message)
+
+        def failGenerate(msg):
+            raise RuntimeError('bad telegram')
+
+        monkeypatch.setattr(sender.presenter.session.line, 'generate', failGenerate)
+        sender.presenter.send()
+
+        assert answers['errors'] == ['bad telegram']
+        assert message.id is None
+        assert received == []
 
     def test_submission_marks_session_sending(self, sender, transmission, answers, read_fixture):
         sender.receive(makeTaf(read_fixture))

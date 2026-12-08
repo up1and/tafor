@@ -393,7 +393,7 @@ class SenderPresenter:
         promised: saving and sequencing happen even after the session was
         replaced or the window closed; only the display is skipped then."""
         session = self.session
-        self.save(job)
+        saved = self.save(job)
 
         if error:
             if session is not None and session.job is job:
@@ -401,6 +401,8 @@ class SenderPresenter:
                 session.phase = 'failed'
                 self.view.showError(error)
                 self.view.refresh()
+            if saved:
+                self.view.saved.emit()
             return
 
         self.advanceSequence(job)
@@ -414,11 +416,12 @@ class SenderPresenter:
 
         # Consumers (table refresh, SIGMET reminders) do not depend on the
         # session surviving
-        self.view.succeeded.emit(True)
+        if saved:
+            self.view.saved.emit()
 
     def save(self, job):
         if job.telegraph is None:
-            return                      # generation failed: nothing was sent
+            return False                # generation failed: nothing was sent
 
         message = job.message
         resent = bool(message.raw)
@@ -431,6 +434,7 @@ class SenderPresenter:
         self.repository.add(message)
 
         logger.debug('{} {}'.format('Resend' if resent else 'Send', message.text))
+        return True
 
     def advanceSequence(self, job):
         # A read (settings, RPC state) may have rolled the counters over while
@@ -483,7 +487,7 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
 
     closed = pyqtSignal()
     backed = pyqtSignal()
-    succeeded = pyqtSignal(bool)
+    saved = pyqtSignal()
 
     def __init__(self, parent=None, context=None, conf=None, repository=None, transmission=None):
         super().__init__(parent)

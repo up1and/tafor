@@ -1979,6 +1979,22 @@ class TestMainWindow:
 
         assert [s.calls for s in (tafSender, trendSender, sigmetSender)] == [[('close', (), {})]] * 3
 
+    def test_sender_saved_refreshes_main_window(self, window, monkeypatch):
+        calls = []
+        monkeypatch.setattr(window, 'sync', lambda: calls.append('sync') or False)
+        monkeypatch.setattr(window, 'refreshTables', lambda: calls.append('tables'))
+        monkeypatch.setattr(window, 'refreshBoard', lambda: calls.append('board'))
+        monkeypatch.setattr(window, 'checkReminders', lambda: calls.append('reminders'))
+
+        for sender in (
+            window.aerodrome.tafSender,
+            window.aerodrome.trendSender,
+            window.sigmet.sigmetSender,
+        ):
+            calls.clear()
+            sender.saved.emit()
+            assert calls == ['sync', 'tables', 'board', 'reminders']
+
     def test_close_dialogs_closes_everything_the_app_owns(self, window, monkeypatch):
         shellNames = ['customSender', 'licenseEditor', 'settingDialog', 'logPanel']
         shellDialogs = [FakeWidget() for _ in shellNames]

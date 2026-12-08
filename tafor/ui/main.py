@@ -393,7 +393,7 @@ class AerodromeFeature(Feature):
         for table in self.tables:
             table.statusMessage.connect(window.status)
         for sender in self.senders:
-            sender.succeeded.connect(self.sent)
+            sender.saved.connect(self.sent)
 
         window.recentBoard.expired.connect(lambda _: self.clearNotification())
         window.recentBoard.replyRequested.connect(self.trendEditor.edit)
@@ -601,7 +601,7 @@ class SigmetFeature(Feature):
         window.sigmetAction.triggered.connect(self.sigmetEditor.show)
         for table in self.tables:
             table.statusMessage.connect(window.status)
-        self.sigmetSender.succeeded.connect(self.sent)
+        self.sigmetSender.saved.connect(self.sent)
 
         window.recentBoard.reminderToggled.connect(self.setReminder)
         self.bellChanged.connect(window.recentBoard.setReminderEnabled)
