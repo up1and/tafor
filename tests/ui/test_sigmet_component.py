@@ -14,6 +14,7 @@ from tafor.core.models import Sigmet
 from tafor.core.repositories import MessageRepository, SigmetRepository
 from tafor.core.sigmet.compose import validDuration
 from tafor.ui.dialogs import SigmetEditor, SigmetPresenter, SigmetSender
+from tafor.ui.forms import AshAdvisoryImport
 
 
 class StubGraphic(QObject):
@@ -1120,6 +1121,48 @@ class TestSigmetPipeline:
         assert typhoon.state.observedTime == '0600'
         assert typhoon.state.currentLatitude == 'N2000'
         assert typhoon.state.currentLongitude == 'E11500'
+
+    def test_ash_advisory_import_reads_the_flight_level_of_the_selected_area(self, editor, read_fixture):
+        editor.volcanicAsh.click()
+        panel = editor.ashContent.part(AshAdvisoryImport)
+        panel.text.setPlainText(read_fixture('advisory', 'va_fukutoku'))
+
+        patch = panel.extract()
+
+        assert patch['currentLatitude'] == 'N2417'
+        assert patch['currentLongitude'] == 'E14129'
+        # 'SFC/FL480': the base carries no digits, so it lands in the format
+        # field and only the top keeps its number
+        assert patch['flightLevelFormat'] == 'SFC'
+        assert patch['flightLevelTop'] == '480'
+        assert 'flightLevelBase' not in patch
+
+    def test_ash_advisory_import_splits_a_numeric_flight_level_band(self, editor, read_fixture, monkeypatch):
+        editor.volcanicAsh.click()
+        panel = editor.ashContent.part(AshAdvisoryImport)
+        panel.text.setPlainText(read_fixture('advisory', 'va_fukutoku'))
+        monkeypatch.setattr(
+            panel.parser, 'location',
+            lambda key: {'properties': {'flightLevel': 'FL150/FL250'}},
+        )
+
+        patch = panel.extract()
+
+        assert patch['flightLevelBase'] == '150'
+        assert patch['flightLevelTop'] == '250'
+        assert 'flightLevelFormat' not in patch
+
+    def test_ash_advisory_import_leaves_the_flight_level_alone_without_one(self, editor, read_fixture, monkeypatch):
+        editor.volcanicAsh.click()
+        panel = editor.ashContent.part(AshAdvisoryImport)
+        panel.text.setPlainText(read_fixture('advisory', 'va_fukutoku'))
+        monkeypatch.setattr(panel.parser, 'location', lambda key: None)
+
+        patch = panel.extract()
+
+        assert 'flightLevelBase' not in patch
+        assert 'flightLevelTop' not in patch
+        assert 'flightLevelFormat' not in patch
 
 
 if __name__ == '__main__':

@@ -1,7 +1,13 @@
+import pytest
+
+from tafor.core.geometry.algorithm import geod
 from tafor.core.geometry.sketch import (
-    CircleSketch, EntireSketch, LineSketch, PathSketch, PolygonSketch,
-    RectangularSketch,
+    CircleSketch, CorridorSketch, EntireSketch, LineSketch, PathSketch,
+    PolygonSketch, RectangularSketch,
 )
+
+
+BOUNDARIES = [(109.0, 19.0), (112.0, 19.0), (112.0, 21.0), (109.0, 21.0)]
 
 
 def log_signals(sketch):
@@ -142,3 +148,200 @@ def test_sketches_do_not_share_signals():
 
     a.addPoint((110.0, 20.0))
     assert events == ['changed']
+
+
+def test_circle_sketch_resize_grows_and_shrinks_by_one_deviation():
+    sketch = CircleSketch('initial')
+    sketch.restore(center=(110.0, 20.0), radius=30)
+    events = log_signals(sketch)
+
+    sketch.resize(2)
+
+    assert sketch.radius == 40000
+    assert sketch.coordinates[-1] == pytest.approx(
+        list(geod.fwd(sketch.coordinates[0], 0, 40000)))
+    assert events == ['changed']
+
+    events.clear()
+    sketch.resize(-1)
+
+    assert sketch.radius == 35000
+    assert events == ['changed']
+
+
+def test_circle_sketch_refuses_to_shrink_below_four_deviations():
+    sketch = CircleSketch('initial')
+    sketch.restore(center=(110.0, 20.0), radius=5)
+    events = log_signals(sketch)
+
+    sketch.resize(-1)
+
+    assert sketch.radius == 5000
+    assert events == []
+
+
+def test_circle_sketch_ignores_resize_before_it_is_done():
+    sketch = CircleSketch('initial')
+    events = log_signals(sketch)
+
+    sketch.resize(1)
+
+    assert sketch.radius == 0
+    assert events == []
+
+
+def test_corridor_sketch_resize_moves_the_half_width():
+    sketch = CorridorSketch('initial')
+    sketch.restore(coordinates=[(110.0, 20.0), (111.0, 20.0)], radius=20)
+    events = log_signals(sketch)
+    assert sketch.done
+    assert sketch.radius == 10000
+
+    sketch.resize(1)
+
+    assert sketch.radius == 15000
+    assert events == ['changed']
+
+    events.clear()
+    sketch.resize(-1)
+
+    assert sketch.radius == 10000
+    assert events == ['changed']
+
+
+def test_corridor_sketch_refuses_to_shrink_past_the_deviation():
+    sketch = CorridorSketch('initial')
+    sketch.restore(coordinates=[(110.0, 20.0), (111.0, 20.0)], radius=10)
+    events = log_signals(sketch)
+    assert sketch.radius == 5000
+
+    sketch.resize(-1)
+
+    assert sketch.radius == 5000
+    assert events == []
+
+
+def test_corridor_sketch_ignores_resize_before_it_is_done():
+    sketch = CorridorSketch('initial')
+    sketch.coordinates = [(110.0, 20.0), (111.0, 20.0)]
+    events = log_signals(sketch)
+
+    sketch.resize(1)
+
+    assert sketch.radius == 0
+    assert events == []
+
+
+def test_corridor_sketch_clip_keeps_the_part_inside_the_boundaries():
+    sketch = CorridorSketch('initial')
+    sketch.coordinates = [(108.0, 19.5), (110.0, 20.0), (111.5, 20.5)]
+    events = log_signals(sketch)
+
+    sketch.clip(BOUNDARIES)
+
+    assert sketch.done
+    assert sketch.radius == 5000
+    assert len(sketch.coordinates) == 3
+    assert events == ['finished', 'changed']
+
+
+def test_corridor_sketch_clip_discards_a_route_outside_the_boundaries():
+    sketch = CorridorSketch('initial')
+    sketch.coordinates = [(108.0, 20.0), (108.2, 20.0)]
+    events = log_signals(sketch)
+
+    sketch.clip(BOUNDARIES)
+
+    assert not sketch.done
+    assert sketch.radius == 0
+    assert sketch.coordinates == []
+    assert events == ['changed']
+
+
+def test_corridor_sketch_clip_is_ignored_once_it_is_done():
+    sketch = CorridorSketch('initial')
+    sketch.restore(coordinates=[(110.0, 20.0), (111.0, 20.0)], radius=10)
+    events = log_signals(sketch)
+
+    sketch.clip(BOUNDARIES)
+
+    assert sketch.radius == 5000
+    assert events == []
+
+
+def test_circle_sketch_remove_point_undoes_the_circle_then_the_centre():
+    sketch = CircleSketch('initial')
+    sketch.restore(center=(110.0, 20.0), radius=30)
+    events = log_signals(sketch)
+
+    sketch.removePoint()
+
+    assert not sketch.done
+    assert sketch.radius == 0
+    assert sketch.coordinates == [(110.0, 20.0)]
+    assert events == ['changed']
+
+    events.clear()
+    sketch.removePoint()
+
+    assert sketch.coordinates == []
+    assert events == ['changed']
+
+
+def test_corridor_sketch_remove_point_undoes_the_corridor_then_the_route():
+    sketch = CorridorSketch('initial')
+    sketch.restore(coordinates=[(110.0, 20.0), (111.0, 20.0)], radius=10)
+    events = log_signals(sketch)
+
+    sketch.removePoint()
+
+    assert not sketch.done
+    assert sketch.radius == 0
+    assert sketch.coordinates == [(110.0, 20.0), (111.0, 20.0)]
+    assert events == ['changed']
+
+    events.clear()
+    sketch.removePoint()
+
+    assert sketch.coordinates == [(110.0, 20.0)]
+    assert events == ['changed']
+
+
+def test_rectangular_sketch_remove_point_clears_the_box():
+    sketch = RectangularSketch('initial')
+    sketch.addPoint((110.0, 20.0))
+    sketch.addPoint((111.0, 21.0))
+    events = log_signals(sketch)
+
+    sketch.removePoint()
+
+    assert sketch.coordinates == []
+    assert not sketch.done
+    assert events == ['changed']
+
+
+def test_circle_sketch_add_point_uses_a_preset_radius():
+    sketch = CircleSketch('initial')
+    sketch.radius = 30000
+    events = log_signals(sketch)
+
+    sketch.addPoint((110.0, 20.0))
+
+    assert sketch.done
+    assert sketch.radius == 30000
+    assert len(sketch.coordinates) == 2
+    assert events == ['finished', 'changed']
+
+
+def test_rectangular_sketch_clip_finishes_the_polygon():
+    sketch = RectangularSketch('initial')
+    sketch.addPoint((109.5, 19.5))
+    sketch.addPoint((111.0, 20.5))
+    events = log_signals(sketch)
+
+    sketch.clip(BOUNDARIES)
+
+    assert sketch.done
+    assert len(sketch.coordinates) == 5
+    assert events == ['finished', 'changed']
+    assert sketch.geometry()['geometries'][0]['type'] == 'Polygon'
