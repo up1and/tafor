@@ -1123,6 +1123,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         QCoreApplication.quit()
 
     def closeSenders(self):
+        self.customSender.close()
         for feature in self.features:
             feature.closeSenders()
 

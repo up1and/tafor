@@ -12,7 +12,6 @@ from tafor.core.models import Metar, Other, Sigmet, Taf
 from tafor.core.parsers.metar import MetarParser
 from tafor.core.parsers.sigmet import SigmetParser
 from tafor.core.parsers.taf import TafParser
-from tafor.core.telegram.channels import createChannel
 
 logger = logging.getLogger('tafor.rpc')
 
@@ -402,14 +401,10 @@ class OthersResource(ResourceCollection):
         custom.address = address
         self.context.other.submit(custom)
 
-        generator = createChannel('aftn', self.conf).generate(custom, priority=priority, address=address)
-
-        resp.status = falcon.HTTP_CREATED
+        resp.status = falcon.HTTP_ACCEPTED
         resp.media = {
             'uuid': uuid,
-            'message': generator.toString(),
-            'type': 'other',
-            'created': falcon.http_now()
+            'created': falcon.http_now(),
         }
 
 

@@ -289,9 +289,10 @@ def test_others_resource(client, database):
         'message': 'TEST MESSAGE',
     }
     resp = client.simulate_post('/api/others', headers=_auth(), json=body)
-    assert resp.status == falcon.HTTP_CREATED
-    assert resp.json['type'] == 'other'
-    assert resp.json['message']
+    assert resp.status == falcon.HTTP_ACCEPTED
+    assert set(resp.json.keys()) == {'uuid', 'created'}
+    assert resp.json['uuid']
+    assert resp.json['created']
 
     get_resp = client.simulate_get('/api/others', headers=_auth())
     assert get_resp.status == falcon.HTTP_200
@@ -322,7 +323,7 @@ def test_others_resource_missing_fields_is_400_not_500(client):
 
 def test_others_resource_hands_the_message_to_the_sender(repositories):
     """The endpoint's job is to hand the custom message over, not just to
-    answer 201 -- a 201 with nothing emitted is the bug this covers."""
+    answer 202 -- a 202 with nothing emitted is the bug this covers."""
     context = createContext(FakeConf())
     received = []
     context.event.otherMessageReceived.connect(received.append)
@@ -338,7 +339,7 @@ def test_others_resource_hands_the_message_to_the_sender(repositories):
         json={'priority': 'UR', 'address': 'YUSOYMYX', 'message': 'TEST MESSAGE'},
     )
 
-    assert resp.status == falcon.HTTP_CREATED
+    assert resp.status == falcon.HTTP_ACCEPTED
     assert len(received) == 1
     custom = received[0]
     assert custom.text == 'TEST MESSAGE'

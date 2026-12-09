@@ -1986,14 +1986,18 @@ class TestMainWindow:
 
         assert opened == [QUrl('https://tafor.readthedocs.io')]
 
-    def test_close_senders_closes_the_three_senders(self, window, monkeypatch):
-        tafSender, trendSender, sigmetSender = FakeWidget(), FakeWidget(), FakeWidget()
+    def test_close_senders_closes_all_senders(self, window, monkeypatch):
+        tafSender, trendSender, sigmetSender, customSender = FakeWidget(), FakeWidget(), FakeWidget(), FakeWidget()
         monkeypatch.setattr(window.aerodrome, 'senders', (tafSender, trendSender))
         monkeypatch.setattr(window.sigmet, 'senders', (sigmetSender,))
+        monkeypatch.setattr(window, 'customSender', customSender)
 
         window.closeSenders()
 
-        assert [s.calls for s in (tafSender, trendSender, sigmetSender)] == [[('close', (), {})]] * 3
+        assert [s.calls for s in (tafSender, trendSender, sigmetSender, customSender)] == [[('close', (), {})]] * 4
+
+        window.conf.reloadRequired.emit()
+        assert customSender.calls == [('close', (), {}), ('close', (), {})]
 
     def test_sender_saved_refreshes_main_window(self, window, monkeypatch):
         calls = []
