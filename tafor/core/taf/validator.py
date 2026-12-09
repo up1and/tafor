@@ -2,6 +2,7 @@ import datetime
 import re
 
 from tafor.core import translate
+from tafor.core.config import filterWeathers
 from tafor.core.parsers.base import Pattern
 from tafor.core.taf.compose import groupSpan, normalizeTemperatureTime
 from tafor.core.taf.rules import formatTrendPeriod
@@ -30,8 +31,13 @@ class SegmentFieldSchema:
     """Syntax acceptability schema for TAF/Trend segment fields."""
 
     def __init__(self, weathers=(), intensityWeathers=(), indicator=''):
+        weathers = filterWeathers(weathers, allowSpace=True)
         if indicator == 'PRIMARY':
-            weathers = [w for w in weathers if w != 'NSW']
+            weathers = [w for w in weathers if w.upper() != 'NSW']
+        intensityWeathers = filterWeathers(intensityWeathers)
+
+        weatherPattern = '|'.join(re.escape(w) for w in sorted(weathers, key=len, reverse=True))
+        intensityPattern = '|'.join(re.escape(w) for w in sorted(intensityWeathers, key=len, reverse=True))
 
         self.patterns = {
             'wind': re.compile(Pattern.wind, re.IGNORECASE),
@@ -41,10 +47,10 @@ class SegmentFieldSchema:
             'cloud2': re.compile(Pattern.cloud, re.IGNORECASE),
             'cloud3': re.compile(Pattern.cloud, re.IGNORECASE),
             'cb': re.compile(Pattern.cloud, re.IGNORECASE),
-            'weather': re.compile('|'.join(weathers), re.IGNORECASE) if weathers else None,
+            'weather': re.compile(weatherPattern, re.IGNORECASE) if weatherPattern else None,
             'weatherWithIntensity': (
-                re.compile(f'[-+]?({"|".join(intensityWeathers)})', re.IGNORECASE)
-                if intensityWeathers else None
+                re.compile(f'[-+]?({intensityPattern})', re.IGNORECASE)
+                if intensityPattern else None
             ),
             'date': re.compile(Pattern.date),
         }

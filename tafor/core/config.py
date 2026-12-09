@@ -46,6 +46,20 @@ def validateVolume(value):
     """A volume is one of the slider's 100 steps, 0 to 99."""
     return 0 <= value <= 99
 
+
+def isValidWeather(value, allowSpace=False):
+    """Return whether ``value`` is a valid configured weather code."""
+    if not isinstance(value, str):
+        return False
+    parts = value.split(' ') if allowSpace else (value,)
+    return all(part.isascii() and part.isalpha() for part in parts)
+
+
+def filterWeathers(values, allowSpace=False):
+    """Return valid weather codes from ``values`` preserving order."""
+    return [value for value in (values or ()) if isValidWeather(value, allowSpace=allowSpace)]
+
+
 class ConfigItem:
     """Descriptor for configuration items"""
     
@@ -167,12 +181,14 @@ class Config:
     weatherList = ConfigItem(
         'Message/Weather',
         default=[],
-        scope='restart'
+        scope='restart',
+        validator=lambda values: all(isValidWeather(v, allowSpace=True) for v in values)
     )
     weatherWithIntensityList = ConfigItem(
         'Message/WeatherWithIntensity',
         default=[],
-        scope='restart'
+        scope='restart',
+        validator=lambda values: all(isValidWeather(v) for v in values)
     )
     firName = ConfigItem(
         'Message/FIRName',

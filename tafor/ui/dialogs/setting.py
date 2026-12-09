@@ -4,11 +4,12 @@ import json
 import secrets
 import logging
 
-from PyQt5.QtGui import QIcon, QIntValidator, QTextCursor
-from PyQt5.QtCore import QCoreApplication, QStandardPaths, QSettings, QSignalBlocker, Qt, pyqtSignal
+from PyQt5.QtGui import QIcon, QIntValidator, QRegExpValidator, QTextCursor
+from PyQt5.QtCore import QCoreApplication, QRegExp, QStandardPaths, QSettings, QSignalBlocker, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QApplication, QCheckBox, 
                              QLineEdit, QComboBox, QPlainTextEdit, QSlider, QListWidget, QGroupBox)
 
+from tafor.core.config import isValidWeather
 from tafor.core.utils.common import iconPath, ipAddress
 from tafor.ui.qt import Ui_setting
 from tafor.ui.workers import FtpTestWorker
@@ -141,6 +142,9 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
             validator.setBottom(bottom)
             widget.setValidator(validator)
 
+        self.weather.setValidator(QRegExpValidator(QRegExp(r'[A-Za-z]+( [A-Za-z]+)*'), self.weather))
+        self.weatherWithIntensity.setValidator(QRegExpValidator(QRegExp(r'[A-Za-z]+'), self.weatherWithIntensity))
+
     def resetChannelNumber(self):
         """Reset the sequence numbers to one"""
         self.sequence.reset()
@@ -162,8 +166,9 @@ class SettingDialog(QDialog, Ui_setting.Ui_Settings):
     def addWeather(self, weather):
         """Add a weather phenomenon"""
         line = getattr(self, weather)
-        if line.text():
-            getattr(self, weather + 'List').addItem(line.text())
+        text = line.text().strip().upper()
+        if isValidWeather(text, allowSpace=(weather == 'weather')):
+            getattr(self, weather + 'List').addItem(text)
             line.clear()
 
     def delWeather(self, weather):

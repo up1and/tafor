@@ -4,6 +4,7 @@ from PyQt5.QtGui import QIcon, QRegExpValidator
 from PyQt5.QtCore import Qt, QRegExp, QCoreApplication, QTimer, pyqtSignal
 from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QToolButton, QVBoxLayout, QWidget
 
+from tafor.core.config import filterWeathers
 from tafor.core.parsers.base import Pattern
 from tafor.core.utils.time import utcnow
 from tafor.core.utils.common import iconPath
@@ -166,14 +167,15 @@ class BaseSegment(QWidget):
         self.cloud3.setValidator(cloud)
         self.cb.setValidator(cloud)
 
-        weathers = self.conf.weatherList
+        weathers = filterWeathers(self.conf.weatherList, allowSpace=True)
         if self.indicator == 'PRIMARY':
-            weathers = [w for w in weathers if w != 'NSW']
+            weathers = [w for w in weathers if w.upper() != 'NSW']
         self.weather.addItems([''] + weathers)
-        weather = QRegExpValidator(QRegExp(r'{}'.format('|'.join(weathers)), Qt.CaseInsensitive))
+        weatherPattern = '|'.join(QRegExp.escape(w) for w in sorted(weathers, key=len, reverse=True)) or r'^$'
+        weather = QRegExpValidator(QRegExp(weatherPattern, Qt.CaseInsensitive))
         self.weather.setValidator(weather)
 
-        weathers = self.conf.weatherWithIntensityList
+        weathers = filterWeathers(self.conf.weatherWithIntensityList)
         intensityWeathers = ['']
         if weathers:
             for w in weathers:
@@ -183,7 +185,11 @@ class BaseSegment(QWidget):
             for w in weathers:
                 intensityWeathers.append('+{}'.format(w))
         self.weatherWithIntensity.addItems(intensityWeathers)
-        intensityWeather = QRegExpValidator(QRegExp(r'[-+]?({})'.format('|'.join(weathers)), Qt.CaseInsensitive))
+        intensityPattern = (
+            r'[-+]?({})'.format('|'.join(QRegExp.escape(w) for w in sorted(weathers, key=len, reverse=True)))
+            if weathers else r'^$'
+        )
+        intensityWeather = QRegExpValidator(QRegExp(intensityPattern, Qt.CaseInsensitive))
         self.weatherWithIntensity.setValidator(intensityWeather)
 
     def validate(self):

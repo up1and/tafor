@@ -4,6 +4,7 @@ import datetime
 
 import pytest
 
+from PyQt5.QtGui import QValidator
 from PyQt5.QtWidgets import QDialog, QMessageBox, QFileDialog
 
 from tafor.core.config import createConfig
@@ -151,6 +152,58 @@ class TestSetting:
         setting.weatherWithIntensityList.setCurrentRow(setting.weatherWithIntensityList.count() - 1)
         setting.delWeather('weatherWithIntensity')
         assert setting.weatherWithIntensityList.count() == intensityCount
+
+    def test_weather_inputs_restrict_to_letters_and_normalize_on_add(self, setting):
+        weatherValidator = setting.weather.validator()
+        intensityValidator = setting.weatherWithIntensity.validator()
+
+        assert weatherValidator.validate('fg', 2)[0] == QValidator.Acceptable
+        assert weatherValidator.validate('BR BCFG', 7)[0] == QValidator.Acceptable
+        assert weatherValidator.validate('BR ', 3)[0] == QValidator.Intermediate
+        assert weatherValidator.validate('+RA', 3)[0] == QValidator.Invalid
+        assert weatherValidator.validate('(FG', 3)[0] == QValidator.Invalid
+
+        assert intensityValidator.validate('ra', 2)[0] == QValidator.Acceptable
+        assert intensityValidator.validate('BR BCFG', 7)[0] == QValidator.Invalid
+        assert intensityValidator.validate('-RA', 3)[0] == QValidator.Invalid
+        assert intensityValidator.validate('[RA', 3)[0] == QValidator.Invalid
+
+        weatherCount = setting.weatherList.count()
+        intensityCount = setting.weatherWithIntensityList.count()
+
+        setting.weather.setText(' +RA ')
+        setting.addWeather('weather')
+        assert setting.weatherList.count() == weatherCount
+
+        setting.weather.setText(' br bcfg ')
+        setting.addWeather('weather')
+        assert setting.weatherList.count() == weatherCount + 1
+        assert setting.weatherList.item(setting.weatherList.count() - 1).text() == 'BR BCFG'
+
+        setting.weatherWithIntensity.setText('-RA')
+        setting.addWeather('weatherWithIntensity')
+        assert setting.weatherWithIntensityList.count() == intensityCount
+
+        setting.weatherWithIntensity.setText(' shra ')
+        setting.addWeather('weatherWithIntensity')
+        assert setting.weatherWithIntensityList.count() == intensityCount + 1
+        assert setting.weatherWithIntensityList.item(setting.weatherWithIntensityList.count() - 1).text() == 'SHRA'
+
+    def test_save_and_import_reject_invalid_weather_lists(self, setting, conf, tmpdir, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(QMessageBox, 'warning', lambda *args, **kwargs: warnings.append(args))
+        originalWeather = list(conf.weatherList)
+
+        setting.weatherList.addItem('+RA')
+        assert setting.save() is False
+        assert len(warnings) == 1
+        assert conf.weatherList == originalWeather
+
+        file = tmpdir.join('bad_weather.json')
+        file.write(json.dumps({'weatherWithIntensityList': ['(RA']}))
+        setting.importPath.setText(str(file))
+        setting.importConf()
+        assert conf.weatherWithIntensityList != ['(RA']
 
     def test_regenerate_auth_token(self, setting, conf, monkeypatch):
         monkeypatch.setattr(QMessageBox, 'information', lambda *args, **kwargs: QMessageBox.Yes)

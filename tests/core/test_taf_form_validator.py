@@ -497,6 +497,36 @@ class TestCheckTrendPeriod:
             assert schema.isAcceptable('period', invalid, state) is False
 
 
+class TestSegmentFieldSchemaWeather:
+
+    def test_dirty_entries_are_ignored_without_regex_error(self):
+        schema = SegmentFieldSchema(
+            weathers=['+RA', '(BAD', '[X', '', 'FG', 'BR BCFG', 'TS'],
+            intensityWeathers=['-RA', '(BAD', '[X', '', 'TS', 'TSRA'],
+        )
+
+        assert schema.isAcceptable('weather', 'FG') is True
+        assert schema.isAcceptable('weather', 'BR BCFG') is True
+        assert schema.isAcceptable('weather', '+RA') is False
+        assert schema.isAcceptable('weather', '(BAD') is False
+
+        assert schema.isAcceptable('weatherWithIntensity', 'TSRA') is True
+        assert schema.isAcceptable('weatherWithIntensity', '-TSRA') is True
+        assert schema.isAcceptable('weatherWithIntensity', '+TS') is True
+        assert schema.isAcceptable('weatherWithIntensity', '(BAD') is False
+
+    def test_empty_or_all_invalid_weather_lists_reject_inputs(self):
+        schema = SegmentFieldSchema(
+            weathers=['(BAD', '+'],
+            intensityWeathers=['-RA', '[X'],
+        )
+
+        assert schema.isAcceptable('weather', 'FG') is False
+        assert schema.isAcceptable('weatherWithIntensity', '-RA') is False
+        assert schema.isAcceptable('weatherWithIntensity', '-') is False
+        assert schema.isAcceptable('weatherWithIntensity', '+') is False
+
+
 if __name__ == '__main__':
     import pytest
     pytest.main([__file__])

@@ -3,6 +3,7 @@ import datetime
 import pytest
 
 from PyQt5.QtCore import QSignalBlocker
+from PyQt5.QtGui import QValidator
 from PyQt5.QtWidgets import QWidget
 
 from tafor.core.config import createConfig
@@ -1330,3 +1331,40 @@ class TestStage3Pipeline:
         assert len(calls) == 1
         assert calls[0] is not None
         assert primary.state.modifier == 'AMD'
+
+    def test_corrupt_weather_config_does_not_crash_editor_and_sanitizes_validators(self, qtbot, database):
+        localConf = createConfig(settings=MockConfig())
+        localConf.manager.set('Message/Weather', '["+RA", "(BAD", "[X", "FG", "BR BCFG", "NSW"]')
+        localConf.manager.set('Message/WeatherWithIntensity', '["-RA", "(BAD", "TS", "TSRA"]')
+        localContext = createContext(localConf)
+        localSender = TafSender(None, localContext, localConf, repository=MessageRepository(database))
+        qtbot.addWidget(localSender)
+        localEditor = TafEditor(None, sender=localSender, conf=localConf, context=localContext, repository=TafRepository(database))
+        qtbot.addWidget(localEditor)
+
+        primary = localEditor.primary
+        weatherItems = [primary.weather.itemText(i) for i in range(primary.weather.count())]
+        assert weatherItems == ['', 'FG', 'BR BCFG']
+        assert primary.weather.validator().validate('BR BCFG', 7)[0] == QValidator.Acceptable
+        assert primary.weather.validator().validate('+RA', 3)[0] == QValidator.Invalid
+
+        intensityItems = [primary.weatherWithIntensity.itemText(i) for i in range(primary.weatherWithIntensity.count())]
+        assert intensityItems == ['', '-TS', '-TSRA', 'TS', 'TSRA', '+TS', '+TSRA']
+        assert primary.weatherWithIntensity.validator().validate('-TSRA', 5)[0] == QValidator.Acceptable
+        assert primary.weatherWithIntensity.validator().validate('(BAD', 4)[0] == QValidator.Invalid
+
+    def test_empty_weather_config_rejects_bare_intensity_signs(self, qtbot, database):
+        localConf = createConfig(settings=MockConfig())
+        localConf.weatherList = []
+        localConf.weatherWithIntensityList = []
+        localContext = createContext(localConf)
+        localSender = TafSender(None, localContext, localConf, repository=MessageRepository(database))
+        qtbot.addWidget(localSender)
+        localEditor = TafEditor(None, sender=localSender, conf=localConf, context=localContext, repository=TafRepository(database))
+        qtbot.addWidget(localEditor)
+
+        primary = localEditor.primary
+        assert primary.weather.validator().validate('FG', 2)[0] == QValidator.Invalid
+        assert primary.weatherWithIntensity.validator().validate('-', 1)[0] == QValidator.Invalid
+        assert primary.weatherWithIntensity.validator().validate('+', 1)[0] == QValidator.Invalid
+        assert primary.weatherWithIntensity.validator().validate('RA', 2)[0] == QValidator.Invalid

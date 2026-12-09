@@ -411,3 +411,57 @@ def test_config_manager_serializes_concurrent_reads_and_writes():
 
     assert errors == []
     assert conf.channelSequenceNumber == 200
+
+
+@pytest.mark.parametrize('values', [
+    [],
+    ['FG', 'HZ'],
+    ['BR BCFG', 'MIFG'],
+])
+def test_weather_list_accepts_letters_and_single_spaces(values):
+    conf = makeConf()
+    conf.weatherList = values
+    assert conf.weatherList == values
+
+
+@pytest.mark.parametrize('values', [
+    ['+RA'],
+    ['(FG'],
+    ['[FG'],
+    ['FG1'],
+    [''],
+    [' FG'],
+    ['FG '],
+    ['BR  BCFG'],
+    [123],
+])
+def test_weather_list_rejects_invalid_entries(values):
+    conf = makeConf()
+    with pytest.raises(ValueError):
+        conf.weatherList = values
+
+
+@pytest.mark.parametrize('values', [
+    [],
+    ['DZ', 'RA', 'TSRA'],
+])
+def test_weather_with_intensity_list_accepts_letters_only(values):
+    conf = makeConf()
+    conf.weatherWithIntensityList = values
+    assert conf.weatherWithIntensityList == values
+
+
+@pytest.mark.parametrize('values', [
+    ['-RA'],
+    ['+RA'],
+    ['BR BCFG'],
+    ['(RA'],
+    ['[RA'],
+    ['RA1'],
+    [''],
+    [123],
+])
+def test_weather_with_intensity_list_rejects_non_letters(values):
+    conf = makeConf()
+    with pytest.raises(ValueError):
+        conf.weatherWithIntensityList = values
