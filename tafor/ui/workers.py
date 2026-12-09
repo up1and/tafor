@@ -1,5 +1,4 @@
 import csv
-import time
 import logging
 import threading
 
@@ -10,7 +9,7 @@ from types import SimpleNamespace
 from PyQt5.QtCore import QThread, QObject, pyqtSignal
 from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 
-from tafor.core.telegram.transport import ftpComm, serialComm
+from tafor.core.telegram.transport import ftpComm, ftpConnect, serialComm
 from tafor.core.utils.client import fetchMessage, layerInfo, repoRelease
 
 logger = logging.getLogger('tafor.workers')
@@ -230,7 +229,8 @@ class FtpTestWorker(QObject):
 
     def run(self):
         try:
-            ftpComm('', self.url, 'test')
+            with ftpConnect(self.url):
+                pass
             error = ''
         except Exception as e:
             error = str(e)
@@ -373,7 +373,7 @@ class TransmissionQueue(QObject):
         dropped by design.
 
         The outcome is trustworthy because worker.stop() returns only once
-        busy is cleared, and busy is cleared in the same finally that writes
+        idle is set, and idle is set in the same finally that writes
         the error. When the wait runs out, the outcome stays unknown: the
         telegram may be half-written on the wire, so the job settles as a
         failure instead of being archived with a success it never earned.
@@ -400,7 +400,8 @@ class TransmissionWorker(QObject):
 
     def __init__(self):
         super().__init__()
-        self.busy = False
+        self.idle = threading.Event()
+        self.idle.set()
         self.error = ''
         self.abandoned = False
 
@@ -411,12 +412,12 @@ class TransmissionWorker(QObject):
         """Called on the GUI thread right before dispatch: close the window
         where stop() would see an idle worker while a transmit() call is
         still queued on the worker thread"""
-        self.busy = True
+        self.idle.clear()
         self.error = ''
 
     def transmit(self, kind, text, params):
         """Runs on the worker thread"""
-        self.busy = True
+        self.idle.clear()
         self.error = ''
         try:
             if kind == 'ftp':
@@ -427,31 +428,28 @@ class TransmissionWorker(QObject):
             self.error = str(e)
             logger.error('Failed to send data over {}, {}'.format(kind, e))
         finally:
-            self.busy = False
+            self.idle.set()
             self.done.emit(self.error)
 
     def stop(self, timeout=30):
         """Block the caller until the wire goes quiet, or give up.
 
-        busy is cleared in transmit()'s finally, right after the outcome is
-        written to error, so a False busy means this job's result is known.
+        idle is set in transmit()'s finally, right after the outcome is
+        written to error, so a set idle means this job's result is known.
         Returns True when the wait ran out and the outcome is trustworthy;
         False when the deadline hit and the outcome must be treated as
         unknown. Once abandoned, later stop() calls return immediately: the
         shutdown path calls stop() twice (queue, then thread manager), and
         each wait would otherwise burn the full timeout again.
         """
-        if not self.busy or self.abandoned:
+        if self.idle.is_set() or self.abandoned:
             return not self.abandoned
 
         logger.info('Waiting for the transmission in flight to finish')
-        deadline = time.monotonic() + timeout
-        while self.busy:
-            if time.monotonic() >= deadline:
-                self.abandoned = True
-                logger.error('Transmission still busy after {} s; abandoning the worker'.format(timeout))
-                return False
-            time.sleep(0.05)
+        if not self.idle.wait(timeout):
+            self.abandoned = True
+            logger.error('Transmission still busy after {} s; abandoning the worker'.format(timeout))
+            return False
 
         return True
 

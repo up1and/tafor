@@ -25,8 +25,9 @@ from PyQt5.QtCore import QObject, pyqtSignal
 from tafor.core.states import SequenceService
 from tafor.core.telegram.channels import counterKey
 from tafor.ui.workers import (
-    CheckUpgradeWorker, ContextBridge, ExportRecordWorker, Job, LayerWorker,
-    MessageWorker, ThreadManager, TransmissionQueue, TransmissionWorker)
+    CheckUpgradeWorker, ContextBridge, ExportRecordWorker, FtpTestWorker,
+    Job, LayerWorker, MessageWorker, ThreadManager, TransmissionQueue,
+    TransmissionWorker)
 
 
 METAR = 'METAR ZJHK 210900Z 14004MPS 4500 -RA BKN030='
@@ -557,7 +558,7 @@ class TestTransmissionQueue:
         def wire():
             time.sleep(0.2)
             worker.error = 'serial port offline'
-            worker.busy = False
+            worker.idle.set()
 
         threading.Thread(target=wire, daemon=True).start()
         queue.stop()
@@ -566,11 +567,11 @@ class TestTransmissionQueue:
         assert not queue.isBusy
 
     def test_stop_after_timeout_settles_the_job_as_failed(self, qtbot, conf):
-        """A dead wire: busy never clears, so worker.stop() runs out of
+        """A dead wire: idle never sets, so worker.stop() runs out of
         time. The in-flight job must settle as a failure — an empty error
         would archive a telegram that may be half-written on the wire."""
         worker = TransmissionWorker()
-        worker.busy = True                      # the transmit never returns
+        worker.idle.clear()                    # the transmit never returns
         queue = TransmissionQueue(worker, SequenceService(conf))
         settled = []
 
@@ -589,7 +590,7 @@ class TestTransmissionQueue:
         """Shutdown calls stop() twice (queue, then thread manager). The
         second call must not burn the timeout again."""
         worker = TransmissionWorker()
-        worker.busy = True
+        worker.idle.clear()
 
         assert worker.stop(timeout=0.1) is False
         started = time.monotonic()
@@ -610,7 +611,7 @@ class TestTransmissionWorker:
         assert blocker.args == ['']
         assert sent[0][0] == 'TEST='
         assert sent[0][1]['port'] == 'COM1'
-        assert worker.busy is False
+        assert worker.idle.is_set() is True
 
     def test_transmit_ftp_dispatch(self, qtbot, monkeypatch):
         sent = []
@@ -634,7 +635,7 @@ class TestTransmissionWorker:
 
         assert blocker.args == ['port busy']
         assert worker.error == 'port busy'
-        assert worker.busy is False
+        assert worker.idle.is_set() is True
 
     def test_stop_returns_immediately_when_idle(self, qtbot):
         worker = TransmissionWorker()
@@ -651,7 +652,7 @@ class TestTransmissionWorker:
         def wire():
             time.sleep(0.2)
             worker.error = 'port busy'
-            worker.busy = False
+            worker.idle.set()
 
         threading.Thread(target=wire, daemon=True).start()
 
@@ -659,8 +660,46 @@ class TestTransmissionWorker:
         worker.stop()
 
         assert time.time() - start >= 0.2
-        assert worker.busy is False
+        assert worker.idle.is_set() is True
         assert worker.error == 'port busy'
+
+
+class TestFtpTestWorker:
+
+    def test_ftp_test_worker_succeeds_via_ftp_connect(self, qtbot, monkeypatch):
+        from contextlib import contextmanager
+
+        seen = []
+
+        @contextmanager
+        def fakeConnect(url):
+            seen.append(url)
+            yield None
+
+        monkeypatch.setattr('tafor.ui.workers.ftpConnect', fakeConnect)
+        worker = FtpTestWorker('ftp://user:pass@example.com/drop')
+
+        with qtbot.waitSignal(worker.done) as blocker:
+            worker.run()
+
+        assert seen == ['ftp://user:pass@example.com/drop']
+        assert blocker.args == ['']
+
+    def test_ftp_test_worker_reports_connection_error(self, qtbot, monkeypatch):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def brokenConnect(url):
+            raise OSError('login failed')
+            yield
+
+        monkeypatch.setattr('tafor.ui.workers.ftpConnect', brokenConnect)
+        worker = FtpTestWorker('ftp://example.com/drop')
+
+        with qtbot.waitSignal(worker.done) as blocker:
+            worker.run()
+
+        assert blocker.args == ['login failed']
 
 
 if __name__ == '__main__':
