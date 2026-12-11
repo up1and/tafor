@@ -23,10 +23,10 @@ from PyQt5 import sip
 from PyQt5.QtCore import QObject, pyqtSignal
 
 from tafor.core.states import SequenceService
-from tafor.core.telegram.channels import counterKey
+from tafor.core.telegram.channels import counterKey, Job
 from tafor.ui.workers import (
     CheckUpgradeWorker, ContextBridge, ExportRecordWorker, FtpTestWorker,
-    Job, LayerWorker, MessageWorker, ThreadManager, TransmissionQueue,
+    LayerWorker, MessageWorker, ThreadManager, TransmissionQueue,
     TransmissionWorker)
 
 
@@ -238,6 +238,7 @@ class TestContextBridge:
             context.sequence.conf.fileSequenceNumber,
         )
         assert not hasattr(bridge.sequence, 'rollover')
+        assert not hasattr(bridge.sequence, 'advance')
         assert not hasattr(bridge.sequence, 'reset')
 
 
@@ -357,7 +358,7 @@ class TestTransmissionQueue:
         return queue, calls
 
     def makeJob(self, message=None, conf=None, **kwargs):
-        from tafor.ui.dialogs.send import Line
+        from tafor.core.telegram.channels import Line
 
         message = message or SimpleNamespace(
             text='TEST=', priority='FF', address='YUSO YUSI',

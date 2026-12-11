@@ -1,9 +1,12 @@
 import datetime
+import logging
 
 from tafor.core.telegram.generator import (
     AFTNMessageGenerator, FileMessageGenerator, aftnPriority, fileMessageName
 )
 from tafor.core.utils.time import utcnow
+
+logger = logging.getLogger('tafor.send')
 
 
 class BaseChannel:
@@ -94,8 +97,109 @@ def createChannel(protocol, conf):
     return AFTNChannel(conf)
 
 
-def canResend(message, now):
+def isResendable(message, now):
     return (
         not message.confirmed and
         now - message.created < datetime.timedelta(hours=2)
     )
+
+
+class Line:
+    """The current communication line: protocol and telegraph generation.
+
+    Transmission itself is the TransmissionQueue's job.
+    """
+
+    def __init__(self, conf, pinned=None):
+        self.conf = conf
+        self.pinned = pinned
+
+    @property
+    def protocol(self):
+        if self.pinned:
+            return self.pinned
+
+        text = self.conf.communicationProtocol
+        return text.lower() if text else 'aftn'
+
+    @property
+    def channel(self):
+        return createChannel(self.protocol, self.conf)
+
+    def generate(self, message):
+        """Build the telegraph; custom messages carry their own transient
+        addressing."""
+        return self.channel.generate(
+            message,
+            priority=getattr(message, 'priority', None),
+            address=getattr(message, 'address', None),
+        )
+
+
+class Job:
+    """One queued transmission. Created and settled on the GUI thread; the
+    worker thread never sees it, only the plain payload derived from it."""
+
+    def __init__(self, message, line, parser=None, settle=None):
+        self.message = message      # transient message instance, GUI thread only
+        self.line = line            # live line; protocol is frozen below at dispatch
+        self.parser = parser        # composed.parser, only feeds the ftp filename's valids
+        self.settle = settle        # callable(job, error), runs on the GUI thread
+        self.telegraph = None       # filled in by the queue at dispatch
+        self.protocol = None        # frozen at dispatch; normalized wire protocol
+
+
+class TransmissionService:
+    """Core sending use case: permission checks, submission, archival,
+    sequence advancement and SIGMET reminder sync."""
+
+    def __init__(self, conf, context, repository, transmission=None):
+        self.conf = conf
+        self.context = context
+        self.repository = repository
+        self.transmission = transmission
+
+    def createLine(self, pinned=None):
+        return Line(self.conf, pinned=pinned)
+
+    def isLicensed(self, message):
+        return self.context.license.hasPermission(message.category)
+
+    def submit(self, message, line, parser=None, onSettled=None):
+        if not self.isLicensed(message):
+            raise PermissionError('License permission denied')
+
+        def finalize(job, error=''):
+            saved = self.settle(job, error)
+            if onSettled is not None:
+                onSettled(job, error, saved)
+
+        job = Job(message, line, parser=parser, settle=finalize)
+        self.transmission.submit(job)
+        return job
+
+    def settle(self, job, error=''):
+        saved = self.save(job)
+        if not error:
+            self.context.sequence.advance(
+                job.protocol, job.telegraph.number, job.telegraph.generated
+            )
+            if job.message.category in ('SIGMET', 'AIRMET'):
+                self.context.sigmet.updateReminders(job.message)
+        return saved
+
+    def save(self, job):
+        if job.telegraph is None:
+            return False
+
+        message = job.message
+        resent = bool(message.raw)
+        if resent or message.created is None:
+            message.created = utcnow()
+
+        message.raw = job.telegraph.toJson()
+        message.protocol = job.protocol
+        self.repository.add(message)
+
+        logger.debug('{} {}'.format('Resend' if resent else 'Send', message.text))
+        return True

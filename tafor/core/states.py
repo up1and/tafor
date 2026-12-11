@@ -6,6 +6,7 @@ from tafor.core.geometry.projection import UnsupportedProjection, WebMercator, p
 from tafor.core.license import LicenseService
 from tafor.core.parsers import MetarParser, SigmetParser
 from tafor.core.taf.spec import CurrentTaf, SpecFC, SpecFT24, SpecFT30
+from tafor.core.telegram.channels import counterKey
 from tafor.core.utils.time import utcnow
 
 
@@ -525,9 +526,8 @@ class SequenceService:
 
     The counters and their UTC date live in config because they outlive the
     process, so a restart on a new UTC day still rolls them over before the
-    first dispatch. An operator reset is an explicit command. Assigning and
-    advancing a number stays on the dispatch/settlement path, which knows
-    the wire order.
+    first dispatch. Owns preview(), rollover(), advance(), and reset(), keeping
+    day-boundary checks in one place.
     """
 
     def __init__(self, conf):
@@ -563,6 +563,20 @@ class SequenceService:
         self.conf.channelSequenceNumber = 1
         self.conf.fileSequenceNumber = 1
         self.conf.sequenceDate = utcnow().date().isoformat()
+
+    def advance(self, protocol, number, generated):
+        """Advance the counter for ``protocol`` when the dispatch belongs to today.
+
+        A read (settings, RPC state) may have rolled the counters over while
+        this job was on the wire. Its number belongs to its dispatch day,
+        which the telegraph has carried since generation; settling it must
+        not advance the new day's series.
+        """
+        if generated.date() != utcnow().date():
+            return False
+
+        self.conf.set(counterKey(protocol), number)
+        return True
 
 
 class AppContext:

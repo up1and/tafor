@@ -451,3 +451,26 @@ class TestSigmetFilter:
 
     def test_no_category_means_no_designators(self):
         assert SigmetFilter().designators() == []
+
+
+class TestSequenceServiceAdvance:
+
+    def test_advance_updates_counter_for_today(self, conf, frozen_time, time_machine):
+        time_machine.move_to(frozen_time)
+        service = SequenceService(conf)
+        conf.set('channelSequenceNumber', 1)
+        conf.set('fileSequenceNumber', 1)
+
+        assert service.advance('aftn', 2, frozen_time) is True
+        assert conf.get('channelSequenceNumber') == 2
+
+        assert service.advance('ftp', 3, frozen_time) is True
+        assert conf.get('fileSequenceNumber') == 3
+
+    def test_advance_skips_stale_day_dispatch(self, conf, frozen_time, time_machine):
+        time_machine.move_to(frozen_time + datetime.timedelta(days=1))
+        service = SequenceService(conf)
+        conf.set('channelSequenceNumber', 1)
+
+        assert service.advance('aftn', 5, frozen_time) is False
+        assert conf.get('channelSequenceNumber') == 1

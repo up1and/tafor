@@ -240,19 +240,6 @@ class FtpTestWorker(QObject):
             self.finished.emit()
 
 
-class Job:
-    """One queued transmission. Created and settled on the GUI thread; the
-    worker thread never sees it, only the plain payload derived from it."""
-
-    def __init__(self, message, line, parser=None, settle=None):
-        self.message = message      # transient message instance, GUI thread only
-        self.line = line            # live line; protocol is frozen below at dispatch
-        self.parser = parser        # composed.parser, only feeds the ftp filename's valids
-        self.settle = settle        # callable(job, error), runs on the GUI thread
-        self.telegraph = None       # filled in by the queue at dispatch
-        self.protocol = None        # frozen at dispatch; normalized wire protocol
-
-
 def payload(job, channel):
     """Derive the worker's plain arguments from a job: the frozen protocol,
     the telegraph text and the connection parameters of the channel resolved

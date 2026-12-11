@@ -1,9 +1,12 @@
 import datetime
 import re
 
-from tafor.core.models import Other
+import pytest
+
+from tafor.core.models import Other, Sigmet, Taf
+from tafor.core.repositories import MessageRepository
 from tafor.core.telegram.channels import (
-    AFTNChannel, FileChannel, canResend, counterKey, createChannel)
+    AFTNChannel, FileChannel, Line, TransmissionService, isResendable, counterKey, createChannel)
 from tafor.core.telegram.generator import AFTNMessageGenerator, FileMessageGenerator
 
 
@@ -224,6 +227,129 @@ def test_can_resend_window():
     stale = FakeMessage(created=now - datetime.timedelta(hours=3))
     confirmed = FakeMessage(created=now - datetime.timedelta(hours=1), confirmed=True)
 
-    assert canResend(fresh, now) is True
-    assert canResend(stale, now) is False
-    assert canResend(confirmed, now) is False
+    assert isResendable(fresh, now) is True
+    assert isResendable(stale, now) is False
+    assert isResendable(confirmed, now) is False
+
+
+def test_line_resolves_protocol_and_generates():
+    conf = makeConf()
+    conf.values['communicationProtocol'] = 'FTP'
+
+    ftpLine = Line(conf)
+    assert ftpLine.protocol == 'ftp'
+    assert isinstance(ftpLine.channel, FileChannel)
+    assert 'NNNN' in ftpLine.generate(FakeMessage()).toString()
+
+    pinnedLine = Line(conf, pinned='aftn')
+    assert pinnedLine.protocol == 'aftn'
+    assert isinstance(pinnedLine.channel, AFTNChannel)
+
+    custom = Other(text='SOME TEXT')
+    custom.priority = 'FF'
+    custom.address = 'YUSO YUSI'
+    assert 'FF YUSO YUSI' in pinnedLine.generate(custom).toString()
+
+
+class StubTransmission:
+
+    def __init__(self, generateError=False):
+        self.jobs = []
+        self.generateError = generateError
+
+    def submit(self, job):
+        self.jobs.append(job)
+        job.protocol = job.line.protocol
+        if self.generateError:
+            job.telegraph = None
+            job.settle(job, 'bad telegram')
+            return
+        job.telegraph = job.line.generate(job.message)
+
+    def finish(self, error=''):
+        job = self.jobs.pop(0)
+        job.settle(job, error)
+
+
+class TestTransmissionService:
+
+    @pytest.fixture(autouse=True)
+    def reset(self, conf):
+        protocol = conf.communicationProtocol
+        conf.set('channelSequenceNumber', 1)
+        conf.set('fileSequenceNumber', 1)
+        conf.set('sequenceDate', '')
+        yield
+        conf.set('communicationProtocol', protocol)
+        conf.set('channelSequenceNumber', 1)
+        conf.set('fileSequenceNumber', 1)
+        conf.set('sequenceDate', '')
+
+    def test_submit_requires_license(self, conf, context, database, monkeypatch):
+        monkeypatch.setattr(context.license, 'hasPermission', lambda category: False)
+        service = TransmissionService(conf, context, MessageRepository(database), StubTransmission())
+        taf = Taf(type='FT', heading='FTZJ41 ZJHK 211400', text='TAF YUSO=')
+
+        with pytest.raises(PermissionError):
+            service.submit(taf, service.createLine())
+
+    def test_success_saves_advances_sequence_and_syncs_sigmet_reminder(
+            self, conf, context, database, monkeypatch):
+        monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
+        tx = StubTransmission()
+        service = TransmissionService(conf, context, MessageRepository(database), tx)
+        outcomes = []
+
+        sigmet = Sigmet(
+            type='WS',
+            heading='WSZJ31 ZJHK 300900',
+            text='ZJSA SIGMET 1 VALID 300855/301255 ZJHK-\nZJSA SANYA FIR OBSC TS=',
+        )
+        service.submit(sigmet, service.createLine(), onSettled=lambda j, e, s: outcomes.append((e, s)))
+        tx.finish('')
+
+        assert outcomes == [('', True)]
+        assert sigmet.id is not None
+        assert conf.get('channelSequenceNumber') == 2
+        assert sigmet.uuid in context.sigmet.entries
+
+    def test_wire_failure_archives_without_advancing_sequence(
+            self, conf, context, database, monkeypatch):
+        monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
+        tx = StubTransmission()
+        service = TransmissionService(conf, context, MessageRepository(database), tx)
+        taf = Taf(type='FT', heading='FTZJ41 ZJHK 211400', text='TAF YUSO=')
+
+        service.submit(taf, service.createLine())
+        tx.finish('serial port offline')
+
+        assert taf.id is not None
+        assert conf.get('channelSequenceNumber') == 1
+
+    def test_generation_failure_does_not_save(self, conf, context, database, monkeypatch):
+        monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
+        tx = StubTransmission(generateError=True)
+        service = TransmissionService(conf, context, MessageRepository(database), tx)
+        outcomes = []
+        taf = Taf(type='FT', heading='FTZJ41 ZJHK 211400', text='TAF YUSO=')
+
+        service.submit(taf, service.createLine(), onSettled=lambda j, e, s: outcomes.append((e, s)))
+
+        assert outcomes == [('bad telegram', False)]
+        assert taf.id is None
+        assert conf.get('channelSequenceNumber') == 1
+
+    def test_midnight_rollover_skips_advancing_new_day_counter(
+            self, frozen_time, conf, context, database, time_machine, monkeypatch):
+        monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
+        tx = StubTransmission()
+        service = TransmissionService(conf, context, MessageRepository(database), tx)
+        taf = Taf(type='FT', heading='FTZJ41 ZJHK 211400', text='TAF YUSO=')
+
+        service.submit(taf, service.createLine())
+        time_machine.move_to(frozen_time + datetime.timedelta(days=1))
+        context.sequence.rollover()
+        tx.finish('')
+
+        assert taf.id is not None
+        assert conf.get('channelSequenceNumber') == 1

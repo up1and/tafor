@@ -257,14 +257,17 @@ class TestNewMessageSend:
         assert answers['questions'] == ['The message did not pass the validator, do you still want to send?']
         assert len(transmission.calls) == 1
 
-    def test_send_without_permission(self, sender, transmission, answers, read_fixture, monkeypatch):
+    def test_send_without_permission(self, sender, transmission, answers, read_fixture, conf, monkeypatch):
         monkeypatch.setattr(sender.context.license, 'hasPermission', lambda category: False)
-        message = makeTaf(read_fixture)
+        conf.set('communicationProtocol', 'ftp')
+        text = read_fixture('taf', 'vis_under_1000_weather_error')
+        message = Taf(type='FT', heading='FTZJ41 ZJHK 211400', text=text)
         sender.receive(message)
 
         sender.presenter.send()
 
         assert transmission.calls == []
+        assert answers['questions'] == []
         assert answers['errors'] == ['Limited functionality, please check the license information']
         assert sender.rawGroup.title() == 'Send Failed'
         assert not sender.sendButton.isVisibleTo(sender)
@@ -272,6 +275,7 @@ class TestNewMessageSend:
         # License before submit: a refused message is never archived
         assert message.id is None
         assert sender.conf.get('channelSequenceNumber') == 1
+        assert sender.conf.get('fileSequenceNumber') == 1
 
     def test_receive_twice_without_clear(self, sender, transmission, answers, read_fixture):
         sender.receive(makeTaf(read_fixture))
@@ -325,7 +329,26 @@ class TestNewMessageSend:
         sender.presenter.send()
 
         assert sender.presenter.session.phase == 'sending'
+        assert not sender.sendButton.isEnabled()
+        assert not sender.cancelButton.isEnabled()
         assert transmission.calls[0]['kind'] == 'aftn'
+
+    def test_closing_while_sending_closes_without_backing_to_editor(
+            self, sender, transmission, answers, read_fixture):
+        received = spySignals(sender)
+        message = makeTaf(read_fixture)
+        sender.receive(message)
+        sender.presenter.send()
+
+        assert not sender.cancelButton.isEnabled()
+        sender.cancel()
+
+        assert received == ['closed']
+        assert sender.cancelButton.isEnabled()
+
+        transmission.finish('')
+        assert message.id is not None
+        assert received == ['closed', 'saved']
 
     def test_result_after_window_closed_is_still_archived(self, sender, transmission, answers, read_fixture, conf):
         message = makeTaf(read_fixture)
@@ -663,3 +686,16 @@ class TestPrintMessage:
         assert 'Sent Time' in html
         assert 'ZCZC' in html
         assert '{} UTC'.format(message.created) in html
+
+    def test_print_escapes_special_html_characters(self, sender, read_fixture, printSpy):
+        message = makeTaf(read_fixture)
+        message.raw = json.dumps(['ZCZC YMC0001\r\nGG YUSOYMYX\r\n011200 YUSOYMYX\r\nTAF <TEST> &\r\nNNNN'])
+        message.protocol = 'aftn'
+        message.created = datetime.datetime(2026, 6, 10, 8, 0)
+        sender.receive(message)
+        sender.print()
+
+        assert len(printSpy) == 1
+        html = printSpy[0]['html']
+        assert '&lt;TEST&gt; &amp;' in html
+        assert '<TEST>' not in html

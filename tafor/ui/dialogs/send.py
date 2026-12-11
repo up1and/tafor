@@ -1,3 +1,4 @@
+from html import escape
 import logging
 
 from PyQt5.QtGui import QFontMetrics, QIcon, QPixmap
@@ -6,14 +7,13 @@ from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QTextEdit, Q
 from PyQt5.QtPrintSupport import QPrintDialog, QPrinter
 
 from tafor.core.parsers import MetarParser, SigmetParser, TafParser, formatReport
-from tafor.core.telegram.channels import canResend, counterKey, createChannel
+from tafor.core.telegram.channels import TransmissionService, isResendable
 from tafor.core.telegram.generator import AFTNDecoder
 from tafor.core.utils.common import iconPath
 from tafor.core.utils.time import utcnow
 from tafor.ui.fonts import fixedFont, uiFont
 from tafor.ui.qt import Ui_send
 from tafor.ui.map import PreviewPanel
-from tafor.ui.workers import Job
 
 logger = logging.getLogger('tafor.send')
 
@@ -29,31 +29,26 @@ class ComposedMessage:
         self.geo = geo
 
 
-class MessageComposer:
-
-    def __init__(self, conf, context, fontFamily='monospace'):
-        self.conf = conf
-        self.context = context
-        self.fontFamily = fontFamily
-
-    def compose(self, message):
-        return ComposedMessage(message)
+def renderTips(tips, fontFamily):
+    if not tips:
+        return ''
+    escapedTips = '<br/># '.join(escape(tip, quote=False) for tip in tips)
+    return '<p style="color: grey; font-family: \'{}\'; font-size: 10pt;"># {}</p>'.format(
+        escape(fontFamily, quote=True), escapedTips
+    )
 
 
-class TafMessageComposer(MessageComposer):
+def composeMessage(message, conf, context, fontFamily='monospace'):
+    """Parse, validate, and format preview HTML/geometry for ``message``."""
+    category = message.category
 
-    def compose(self, message):
-        visHas5000 = self.conf.visHas5000
-        cloudHeightHas450 = self.conf.cloudHeightHas450
-        weakPrecipitationVerification = self.conf.weakPrecipitationVerification
-        uiFamily = self.fontFamily
-
+    if category == 'TAF':
         parser = TafParser(
             message.text,
             created=message.created,
-            visHas5000=visHas5000,
-            cloudHeightHas450=cloudHeightHas450,
-            weakPrecipitationVerification=weakPrecipitationVerification,
+            visHas5000=conf.visHas5000,
+            cloudHeightHas450=conf.cloudHeightHas450,
+            weakPrecipitationVerification=conf.weakPrecipitationVerification,
         )
         parser.validate()
 
@@ -64,112 +59,53 @@ class TafMessageComposer(MessageComposer):
         if message.heading is None:
             html = '<p>{}</p>'.format(html)
         else:
-            html = '<p>{}<br/>{}</p>'.format(message.heading, html)
+            html = '<p>{}<br/>{}</p>'.format(escape(message.heading, quote=False), html)
 
-        if parser.tips:
-            html += '<p style="color: grey; font-family: \'{}\'; font-size: 10pt;"># {}</p>'.format(
-                uiFamily, '<br/># '.join(parser.tips)
-            )
+        return ComposedMessage(message, parser=parser, html=html + renderTips(parser.tips, fontFamily))
 
-        return ComposedMessage(message, parser=parser, html=html)
-
-
-class TrendMessageComposer(MessageComposer):
-
-    def compose(self, message):
-        html = message.text
+    if category == 'TREND':
+        html = escape(message.text, quote=False)
         parser = None
-        uiFamily = self.fontFamily
-        notificationParser = self.context.notification.metar.parser()
+        notificationParser = context.notification.metar.parser()
 
         if notificationParser and notificationParser.hasTrend():
             metar = notificationParser.primary.part
             parser = MetarParser(
                 ' '.join([metar, message.text]),
                 trendOnly=True,
-                visHas5000=self.conf.visHas5000,
-                cloudHeightHas450=self.conf.cloudHeightHas450,
-                weakPrecipitationVerification=self.conf.weakPrecipitationVerification,
+                visHas5000=conf.visHas5000,
+                cloudHeightHas450=conf.cloudHeightHas450,
+                weakPrecipitationVerification=conf.weakPrecipitationVerification,
             )
             parser.validate()
 
             if not parser.error:
-                html = '<p>{}</p>'.format(parser.renderer(style='html'))
-                if parser.tips:
-                    html += '<p style="color: grey; font-family: \'{}\'; font-size: 10pt;"># {}</p>'.format(
-                        uiFamily, '<br/># '.join(parser.tips)
-                    )
+                html = '<p>{}</p>'.format(parser.renderer(style='html')) + renderTips(parser.tips, fontFamily)
 
         return ComposedMessage(message, parser=parser, html=html)
 
-
-class SigmetMessageComposer(MessageComposer):
-
-    def compose(self, message):
+    if category in ('SIGMET', 'AIRMET'):
         try:
             parser = SigmetParser(message.text, created=message.created)
             html = parser.renderer(style='html')
             if not message.heading:
                 html = '<p>{}</p>'.format(html)
             else:
-                html = '<p>{}<br/>{}</p>'.format(message.heading, html)
+                html = '<p>{}<br/>{}</p>'.format(escape(message.heading, quote=False), html)
 
             geo = None
             if not message.isCnl():
-                geo = parser.geo(self.context.layer.boundaries(), trim=True)
+                geo = parser.geo(context.layer.boundaries(), trim=True)
 
             return ComposedMessage(message, parser=parser, html=html, geo=geo)
         except Exception as e:
             logger.error('Sender parse SIGMET failed, {}, {}'.format(message.text, e))
             return ComposedMessage(message)
 
+    if category == 'CUSTOM':
+        return ComposedMessage(message)
 
-class CustomMessageComposer(MessageComposer):
-    pass
-
-
-def createComposer(category, conf, context, fontFamily='monospace'):
-    mapping = {
-        'TAF': TafMessageComposer,
-        'TREND': TrendMessageComposer,
-        'SIGMET': SigmetMessageComposer,
-        'AIRMET': SigmetMessageComposer,
-        'CUSTOM': CustomMessageComposer,
-    }
-    try:
-        return mapping[category](conf, context, fontFamily)
-    except KeyError:
-        raise ValueError(f'Unsupported report type: {category}')
-
-
-class Line:
-    """The current communication line: protocol and telegraph generation.
-    Transmission itself is the TransmissionQueue's job"""
-
-    def __init__(self, conf, pinned=None):
-        self.conf = conf
-        self.pinned = pinned
-
-    @property
-    def protocol(self):
-        if self.pinned:
-            return self.pinned
-
-        text = self.conf.communicationProtocol
-        return text.lower() if text else 'aftn'
-
-    @property
-    def channel(self):
-        return createChannel(self.protocol, self.conf)
-
-    def generate(self, message):
-        """Build the telegraph; custom messages carry their own transient
-        addressing"""
-        return self.channel.generate(
-            message,
-            priority=getattr(message, 'priority', None),
-            address=getattr(message, 'address', None),
-        )
+    raise ValueError(f'Unsupported report type: {category}')
 
 
 class Session:
@@ -185,6 +121,7 @@ class Session:
         self.composed = None        # ComposedMessage, set at load
         self.telegraph = None       # generator, set by custom load / settle display
         self.job = None             # the queued transmission, set by send()
+        self.token = None           # identity token for the active dispatch attempt
         self.clicked = None         # 'send' | 'resend', which action is in flight
         self.pane = None            # 'canvas' | 'telegraph' | None, SIGMET display focus
 
@@ -235,6 +172,7 @@ class SenderPresenter:
         self.conf = conf
         self.repository = repository
         self.transmission = transmission
+        self.service = TransmissionService(conf, context, repository, transmission)
         self.session = None
 
     def receive(self, message):
@@ -258,11 +196,11 @@ class SenderPresenter:
         self.view.refresh()
 
     def createLine(self):
-        return Line(self.conf, pinned=self.view.pinnedProtocol)
+        return self.service.createLine(pinned=self.view.pinnedProtocol)
 
     def compose(self, message):
-        composer = createComposer(message.category, self.conf, self.context, uiFont().family())
-        return composer.compose(message)
+        family = uiFont().family()
+        return composeMessage(message, self.conf, self.context, family)
 
     def situation(self):
         """Map the session onto the flat render projection — the single
@@ -326,12 +264,10 @@ class SenderPresenter:
             return session.clicked
 
         if session.phase == 'failed':
-            licensed = self.context.license.hasPermission(session.message.category)
-            return 'resend' if licensed else None
+            return 'resend' if self.service.isLicensed(session.message) else None
 
         if session.mode == 'review':
-            eligible = canResend(session.message, utcnow())
-            return 'resend' if eligible else None
+            return 'resend' if isResendable(session.message, utcnow()) else None
 
         return 'send'
 
@@ -341,25 +277,31 @@ class SenderPresenter:
         if session is None or session.phase in ('sending', 'sent'):
             return
 
-        if not self.confirmations(session):
-            return
-
-        session.clicked = self.action(session)
-        session.phase = 'sending'
-        self.view.refresh()
-
-        # License before submit: a refused message never enters the queue,
-        # so it is never archived either
-        if not self.context.license.hasPermission(session.message.category):
+        # License before confirmations: a refused message never prompts or enters the queue
+        if not self.service.isLicensed(session.message):
             session.phase = 'failed'
             self.view.showError(QCoreApplication.translate('Sender', 'Limited functionality, please check the license information'))
             self.view.refresh()
             return
 
+        if not self.confirmations(session):
+            return
+
+        session.clicked = self.action(session)
+        session.phase = 'sending'
+        token = object()
+        session.token = token
+        self.view.refresh()
+
         parser = session.composed.parser if session.composed else None
-        job = Job(session.message, session.line, parser=parser, settle=self.settle)
-        session.job = job
-        self.transmission.submit(job)
+        job = self.service.submit(
+            session.message,
+            session.line,
+            parser=parser,
+            onSettled=lambda job, error, saved: self.handleSettled(session, token, job, error, saved),
+        )
+        if self.session is session and session.token is token:
+            session.job = job
 
     def confirmations(self, session):
         """Pre-send confirmations, checked in order; the first refusal aborts
@@ -388,67 +330,22 @@ class SenderPresenter:
 
         return True
 
-    def settle(self, job, error=''):
-        """Record the outcome of a queued transmission. Submitted is
-        promised: saving and sequencing happen even after the session was
-        replaced or the window closed; only the display is skipped then."""
-        session = self.session
-        saved = self.save(job)
-
-        if error:
-            if session is not None and session.job is job:
-                session.telegraph = job.telegraph
+    def handleSettled(self, session, token, job, error, saved):
+        """Update the dialog display after SendService settles core state."""
+        if self.session is session and session.token is token:
+            session.job = job
+            session.telegraph = job.telegraph
+            if error:
                 session.phase = 'failed'
                 self.view.showError(error)
                 self.view.refresh()
-            if saved:
-                self.view.saved.emit()
-            return
+            else:
+                session.phase = 'sent'
+                session.pane = 'telegraph'
+                self.view.refresh()
 
-        self.advanceSequence(job)
-        self.updateReminder(job.message)
-
-        if session is not None and session.job is job:
-            session.telegraph = job.telegraph
-            session.phase = 'sent'
-            session.pane = 'telegraph'
-            self.view.refresh()
-
-        # Consumers (table refresh, SIGMET reminders) do not depend on the
-        # session surviving
         if saved:
             self.view.saved.emit()
-
-    def save(self, job):
-        if job.telegraph is None:
-            return False                # generation failed: nothing was sent
-
-        message = job.message
-        resent = bool(message.raw)
-
-        if resent or message.created is None:
-            message.created = utcnow()
-
-        message.raw = job.telegraph.toJson()
-        message.protocol = job.protocol
-        self.repository.add(message)
-
-        logger.debug('{} {}'.format('Resend' if resent else 'Send', message.text))
-        return True
-
-    def advanceSequence(self, job):
-        # A read (settings, RPC state) may have rolled the counters over while
-        # this job was on the wire. Its number belongs to its dispatch day,
-        # which the telegraph has carried since generation; settling it must
-        # not advance the new day's series.
-        if job.telegraph.generated.date() != utcnow().date():
-            return
-
-        self.conf.set(counterKey(job.protocol), job.telegraph.number)
-
-    def updateReminder(self, message):
-        if message.category in ('SIGMET', 'AIRMET'):
-            self.context.sigmet.updateReminders(message)
 
     def toggle(self):
         if self.session is None or self.session.message.isCnl() or self.view.graphic is None:
@@ -467,7 +364,7 @@ class SenderPresenter:
         'closed' closes the dialog chain, None does neither (browsing a
         historical message)."""
         if self.session is not None:
-            if self.session.phase == 'sent':
+            if self.session.phase in ('sent', 'sending'):
                 self.view.closed.emit()
             elif self.session.mode != 'review':
                 self.view.backed.emit()
@@ -569,6 +466,8 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         self.resendButton.setEnabled(not state.busy)
         self.resendButton.setText(QCoreApplication.translate('Sender', 'Sending') if state.busy else QCoreApplication.translate('Sender', 'Resend'))
 
+        self.cancelButton.setEnabled(not state.busy)
+
         self.switchButton.setVisible(state.switchVisible)
         if state.switchVisible:
             # The icon advertises the view it toggles to: the words icon
@@ -630,7 +529,8 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
             (time, '{} UTC'.format(message.created)),
         ])
 
-        blocks = ['<p><b>{}</b><br>{}</p>'.format(title, '<br>'.join(str(value).split('\n')))
+        blocks = ['<p><b>{}</b><br>{}</p>'.format(escape(title, quote=False),
+                                                '<br>'.join(escape(str(value), quote=False).split('\n')))
                   for title, value in items if value]
 
         editor = QTextEdit()
