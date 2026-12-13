@@ -412,7 +412,6 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         self.presenter = SenderPresenter(self, self.context, self.conf, repository, transmission)
 
         self.buttonBox.accepted.connect(self.presenter.send)
-        self.buttonBox.rejected.connect(self.cancel)
         self.printButton.clicked.connect(self.print)
 
         # The pane stack starts empty; refresh() decides which pane to show
@@ -547,12 +546,17 @@ class BaseSender(QDialog, Ui_send.Ui_Sender):
         self.text.setMaximumHeight(textHeight)
 
     def closeEvent(self, event):
+        event.accept()
         # A user click on the window × counts as Cancel; a programmatic close
         # only clears silently
         if event.spontaneous():
             self.cancel()
         else:
             self.clear()
+
+    def reject(self):
+        """Route Esc and buttonBox.rejected through cancel() instead of hide()."""
+        self.cancel()
 
     def receive(self, message):
         self.presenter.receive(message)

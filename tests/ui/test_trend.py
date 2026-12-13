@@ -1,4 +1,5 @@
 import datetime
+from types import SimpleNamespace
 
 import pytest
 from PyQt5.QtCore import Qt
@@ -6,6 +7,7 @@ from PyQt5.QtWidgets import QWidget
 
 from tafor.core.repositories import MessageRepository
 from tafor.ui.dialogs import TrendEditor, TrendSender
+from tafor.ui.workers import TransmissionQueue
 
 
 def futurePeriod():
@@ -320,6 +322,88 @@ class TestTrendLoading:
 
         assert editor.notificationArea.text() == 'second'
         qtbot.waitUntil(lambda: editor.notificationArea.text() == '', timeout=2000)
+
+
+class TestEditorEscapeChain:
+
+    def test_escape_in_editor_clears_draft_and_resets_staged(self, editor, qtbot):
+        closed = []
+        editor.closed.connect(lambda: closed.append(True))
+        editor.show()
+        qtbot.waitExposed(editor)
+        editor.trend.nosig.click()
+        assert editor.nextButton.isEnabled()
+
+        qtbot.keyClick(editor, Qt.Key_Escape)
+
+        assert not editor.isVisible()
+        assert closed == [True]
+        assert editor.isStaged is False
+        assert not editor.trend.state.isNosig
+        assert not editor.nextButton.isEnabled()
+
+    def test_escape_roundtrip_between_editor_and_sender(self, editor, sender, qtbot):
+        opened = []
+        editor.opened.connect(lambda: opened.append(True))
+
+        editor.show()
+        qtbot.waitExposed(editor)
+        assert opened == [True]
+        editor.trend.nosig.click()
+        editor.nextButton.click()
+
+        assert not editor.isVisible()
+        assert sender.isVisible()
+        assert sender.presenter.session is not None
+
+        qtbot.waitExposed(sender)
+        qtbot.keyClick(sender, Qt.Key_Escape)
+
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert editor.isVisible()
+        assert editor.isStaged is True
+        assert editor.trend.state.isNosig
+        assert opened == [True]
+
+        qtbot.waitExposed(editor)
+        qtbot.keyClick(editor, Qt.Key_Escape)
+
+        assert not editor.isVisible()
+        assert editor.isStaged is False
+        assert not editor.trend.state.isNosig
+        assert not editor.nextButton.isEnabled()
+
+        editor.show()
+        assert opened == [True, True]
+
+    def test_escape_in_sender_while_sending_closes_hidden_editor(
+            self, qtbot, context, conf, database, monkeypatch):
+        monkeypatch.setattr(context.license, 'hasPermission', lambda category: True)
+        worker = SimpleNamespace(prepare=lambda: None, stop=lambda: None, error='')
+        queue = TransmissionQueue(worker, context.sequence)
+        sender = TrendSender(None, context, conf, repository=MessageRepository(database), transmission=queue)
+        qtbot.addWidget(sender)
+        editor = TrendEditor(None, sender=sender, conf=conf, context=context)
+        qtbot.addWidget(editor)
+
+        editor.show()
+        qtbot.waitExposed(editor)
+        editor.trend.nosig.click()
+        editor.nextButton.click()
+        qtbot.waitExposed(sender)
+
+        sender.presenter.send()
+        assert sender.presenter.session.phase == 'sending'
+
+        qtbot.keyClick(sender, Qt.Key_Escape)
+
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert not editor.isVisible()
+        assert editor.isStaged is False
+        assert not editor.trend.state.isNosig
+        assert not editor.nextButton.isEnabled()
 
 
 if __name__ == '__main__':

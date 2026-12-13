@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QDialog, QMessageBox, QStackedWidget
 
 from tafor.core.models import Other, Sigmet, Taf, Trend
@@ -699,3 +700,90 @@ class TestPrintMessage:
         html = printSpy[0]['html']
         assert '&lt;TEST&gt; &amp;' in html
         assert '<TEST>' not in html
+
+
+class TestSenderEscapeAndCancel:
+
+    def test_escape_before_send_backs_to_editor(self, sender, read_fixture, qtbot):
+        received = spySignals(sender)
+        sender.receive(makeTaf(read_fixture))
+        sender.show()
+        qtbot.waitExposed(sender)
+
+        qtbot.keyClick(sender, Qt.Key_Escape)
+
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert received == ['backed']
+
+    def test_escape_while_sending_closes_without_backing(
+            self, sender, transmission, answers, read_fixture, qtbot):
+        received = spySignals(sender)
+        message = makeTaf(read_fixture)
+        sender.receive(message)
+        sender.show()
+        qtbot.waitExposed(sender)
+        sender.presenter.send()
+        assert not sender.cancelButton.isEnabled()
+
+        qtbot.keyClick(sender, Qt.Key_Escape)
+
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert sender.cancelButton.isEnabled()
+        assert received == ['closed']
+
+        transmission.finish('')
+        assert message.id is not None
+        assert received == ['closed', 'saved']
+
+    def test_escape_after_sent_closes(self, sender, transmission, answers, read_fixture, qtbot):
+        received = spySignals(sender)
+        sender.receive(makeTaf(read_fixture))
+        sender.show()
+        qtbot.waitExposed(sender)
+        sender.presenter.send()
+        transmission.finish('')
+
+        qtbot.keyClick(sender, Qt.Key_Escape)
+
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert received == ['saved', 'closed']
+
+    def test_escape_in_review_mode_is_silent(self, sender, read_fixture, qtbot):
+        received = spySignals(sender)
+        message = makeTaf(read_fixture)
+        message.id = 1
+        message.created = datetime.datetime.utcnow() - datetime.timedelta(minutes=30)
+        message.raw = json.dumps(['ZCZC YMC0001\r\nGG YUSOYMYX\r\n011200 YUSOYMYX\r\nTAF\r\nNNNN'])
+        sender.receive(message)
+        sender.show()
+        qtbot.waitExposed(sender)
+
+        qtbot.keyClick(sender, Qt.Key_Escape)
+
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert received == []
+
+    def test_cancel_button_click_calls_cancel_once(self, sender, read_fixture, qtbot):
+        received = spySignals(sender)
+        calls = []
+        originalCancel = sender.presenter.cancel
+
+        def trackedCancel():
+            calls.append(True)
+            originalCancel()
+
+        sender.presenter.cancel = trackedCancel
+        sender.receive(makeTaf(read_fixture))
+        sender.show()
+        qtbot.waitExposed(sender)
+
+        sender.cancelButton.click()
+
+        assert len(calls) == 1
+        assert not sender.isVisible()
+        assert sender.presenter.session is None
+        assert received == ['backed']

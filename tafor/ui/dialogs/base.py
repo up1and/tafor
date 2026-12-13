@@ -91,5 +91,10 @@ class BaseEditor(QDialog):
             self.opened.emit()
 
     def closeEvent(self, event):
+        event.accept()
         self.isStaged = False
         self.closed.emit()
+
+    def reject(self):
+        """Route Esc and QDialog.reject() through close() instead of hide()."""
+        self.close()
