@@ -331,9 +331,6 @@ class SigmetEditor(BaseEditor, Ui_sigmet.Ui_Editor):
     def setCustomText(self, latest):
         self.customForm.setLatestText(latest)
 
-    def validate(self):
-        self.currentForm.validate()
-
     def setOverlapMode(self, mode):
         if self.currentForm not in (self.cancelContent, self.customForm):
             self.currentForm.setOverlapMode(mode)

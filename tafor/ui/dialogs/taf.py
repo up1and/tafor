@@ -96,7 +96,7 @@ class TafPresenter:
         """Validate all active segments, compose, and emit."""
         self.draft.validate()
 
-        if self.hasAcceptableInput():
+        if self.draft.isAcceptable():
             self.view.finished.emit(self.compose())
 
     def compose(self):
@@ -108,12 +108,8 @@ class TafPresenter:
         self.draft.bulletinNumber = self.conf.bulletinNumber
         return self.draft.compose()
 
-    def hasAcceptableInput(self):
-        """Whether the draft could be sent: the primary and every selected group."""
-        return self.draft.isAcceptable()
-
     def updateNextButton(self):
-        self.view.setNextEnabled(self.hasAcceptableInput())
+        self.view.setNextEnabled(self.draft.isAcceptable())
 
     def clear(self):
         self.draft.clear()
@@ -188,10 +184,8 @@ class TafEditor(BaseEditor):
             
         self.addBottomBox(layout)
 
-    def segments(self, selectedOnly=False):
-        """Return segments, optionally filtering for the selected groups."""
-        if selectedOnly:
-            return [self.primary] + self.selectedGroups()
+    def segments(self):
+        """Return the primary segment followed by the change-group segments."""
         return [self.primary] + self.groups
 
     def selectedGroups(self):
@@ -208,18 +202,6 @@ class TafEditor(BaseEditor):
     def clear(self):
         """Start a new draft: empty the data, then draw that emptiness."""
         self.presenter.clear()
-
-    def populate(self):
-        """Draw the draft: each segment from its state, then what follows from it.
-
-        One pass, in this order: the fields, the selection the draft holds, and
-        the navigation the window implies. Nothing here re-reads a widget.
-        """
-        for segment in self.segments():
-            segment.populate()
-
-        self.applySelection()
-        self.updatePeriodButtons()
 
     def updatePeriodButtons(self):
         """Prev/Reset follow the window the draft is on, not the click that moved it."""

@@ -47,10 +47,9 @@ class RecentCard(QWidget, Ui_main_recent.Ui_Recent):
     reviewRequested = pyqtSignal(object)
     replyRequested = pyqtSignal()
 
-    def __init__(self, parent, model, conf=None):
+    def __init__(self, parent, model):
         super().__init__(parent)
         self.setupUi(self)
-        self.conf = conf
         self.model = model
         self.remind = False
         self.map = None
@@ -308,9 +307,8 @@ class RecentBoard(QWidget):
         NotificationModel: NotificationCard,
     }
 
-    def __init__(self, parent=None, conf=None, expiryMinutes=10):
+    def __init__(self, parent=None, expiryMinutes=10):
         super().__init__(parent)
-        self.conf = conf
         self.expiryMinutes = expiryMinutes
         self.cards = {}
 
@@ -339,7 +337,7 @@ class RecentBoard(QWidget):
             if model.uuid in self.cards:
                 self.cards[model.uuid].setModel(model)
             else:
-                card = self.registry[type(model)](self, model, conf=self.conf)
+                card = self.registry[type(model)](self, model)
                 card.reminderToggled.connect(self.reminderToggled)
                 card.reviewRequested.connect(self.reviewRequested)
                 card.replyRequested.connect(self.replyRequested)

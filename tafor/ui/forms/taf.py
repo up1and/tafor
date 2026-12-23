@@ -491,10 +491,6 @@ class TafPrimarySegment(BaseSegment, Ui_taf_primary.Ui_Editor):
         self.timer.stop()
         super().hideEvent(event)
 
-    def closeEvent(self, event):
-        self.timer.stop()
-        super().closeEvent(event)
-
     def isCancelMode(self):
         return self.modifier == 'CNL'
 
@@ -657,6 +653,3 @@ class TrendSegment(BaseSegment, Ui_trend.Ui_Editor):
             self.period.setPlaceholderText('')
 
         coloredText(self.period)
-
-    def isPeriodActive(self):
-        return (not self.state.isNosig) and any((self.state.atChecked, self.state.fmChecked, self.state.tlChecked))

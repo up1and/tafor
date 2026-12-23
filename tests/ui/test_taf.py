@@ -397,7 +397,7 @@ class TestTafTemperatureIsRequired:
         primary = fill_without_temperature(editor)
         assert [t.state.isAcceptable() for t in primary.temperatures] == [False, False]
 
-        assert editor.presenter.hasAcceptableInput() is False
+        assert editor.presenter.draft.isAcceptable() is False
         assert not editor.nextButton.isEnabled()
 
     def test_one_temperature_group_is_not_enough(self, editor):
@@ -407,13 +407,13 @@ class TestTafTemperatureIsRequired:
         primary.temperatures[0].tempTime.setText('1012')
         primary.temperatures[0].tempTime.textEdited.emit('1012')
 
-        assert editor.presenter.hasAcceptableInput() is False
+        assert editor.presenter.draft.isAcceptable() is False
 
     def test_a_half_filled_group_is_not_enough(self, editor):
         primary = fill_without_temperature(editor)
         primary.temperatures[0].temp.setText('12')
 
-        assert editor.presenter.hasAcceptableInput() is False
+        assert editor.presenter.draft.isAcceptable() is False
 
     def test_filling_every_group_enables_the_next_button(self, editor):
         primary = fill_without_temperature(editor)
@@ -423,7 +423,7 @@ class TestTafTemperatureIsRequired:
             temperature.tempTime.setText(time)
             temperature.tempTime.textEdited.emit(time)
 
-        assert editor.presenter.hasAcceptableInput() is True
+        assert editor.presenter.draft.isAcceptable() is True
         assert editor.nextButton.isEnabled()
 
 
@@ -473,7 +473,7 @@ class TestTafTemperatureGroupsPerSpec:
             temperature.tempTime.textEdited.emit(time)
 
         assert [t.state.isAcceptable() for t in primary.temperatures] == [True, True, False]
-        assert editor30.presenter.hasAcceptableInput() is False
+        assert editor30.presenter.draft.isAcceptable() is False
         assert not editor30.nextButton.isEnabled()
 
     def test_all_three_groups_enable_the_next_button(self, editor30):
@@ -487,7 +487,7 @@ class TestTafTemperatureGroupsPerSpec:
             temperature.tempTime.textEdited.emit(time)
 
         assert [t.state.isAcceptable() for t in primary.temperatures] == [True, True, True]
-        assert editor30.presenter.hasAcceptableInput() is True
+        assert editor30.presenter.draft.isAcceptable() is True
         assert editor30.nextButton.isEnabled()
 
 

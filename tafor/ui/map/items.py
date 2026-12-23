@@ -95,19 +95,6 @@ class OutlinedLabel(QLabel):
 
 class CanvasMixin:
 
-    def toCanvasCoordinates(self, canvas, lonlats):
-        coordinates = QPolygonF()
-        for lon, lat in lonlats:
-            px, py = canvas.toCanvasCoordinates(lon, lat)
-            if px > 1e+10:
-                continue
-            coordinates.append(QPointF(px, py))
-
-        if len(coordinates) == 1:
-            coordinates = coordinates[0]
-        
-        return coordinates
-
     def toCanvasGeometry(self, canvas, geometry):
         lonlats = geometry['coordinates']
         if geometry['type'] == 'Point':
@@ -116,7 +103,7 @@ class CanvasMixin:
         points = []
         for lon, lat in lonlats:
             px, py = canvas.toCanvasCoordinates(lon, lat)
-            if px > 1e+10:
+            if not (math.isfinite(px) and math.isfinite(py)):
                 continue
             points.append(QPointF(px, py))
 
@@ -169,24 +156,12 @@ class Polygon(QGraphicsPolygonItem, CanvasMixin):
         group.append(self)
 
 
-class Country(Polygon):
-
-    def __init__(self, geometry):
-        super().__init__(geometry)
-        self.pen = QPen(QColor(130, 130, 130))
-        self.brush = QBrush(QColor(219, 219, 219))
-        self.setPen(self.pen)
-        self.setBrush(self.brush)
-
-
 class Coastline(Polygon):
 
     def __init__(self, geometry):
         super().__init__(geometry)
         self.geometry = geometry
         self.setZValue(1)
-        # self.pen = QPen(QColor(130, 130, 130))
-        # self.setPen(self.pen)
 
 
 class BackgroundImage(QGraphicsPixmapItem):

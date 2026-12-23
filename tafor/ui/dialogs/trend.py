@@ -27,22 +27,14 @@ class TrendPresenter:
         self.draft.changed.connect(self.updateNextButton)
         self.draft.notified.connect(lambda message: self.view.showNotification(message))
 
-    def hasAcceptableInput(self):
-        return self.draft.isAcceptable()
-
     def updateNextButton(self):
-        self.view.setNextEnabled(self.hasAcceptableInput())
+        self.view.setNextEnabled(self.draft.isAcceptable())
 
     def commit(self):
         self.draft.validate()
 
-        if self.hasAcceptableInput():
-            self.view.finished.emit(self.compose())
-
-    def compose(self):
-        message = self.draft.compose()
-        self.view.text = message.text
-        return message
+        if self.draft.isAcceptable():
+            self.view.finished.emit(self.draft.compose())
 
     def loadFromMetar(self):
         """Seed the form from the live METAR's trend group."""
@@ -81,6 +73,3 @@ class TrendEditor(BaseEditor):
     def edit(self):
         self.presenter.loadFromMetar()
         self.show()
-
-    def isPeriodActive(self):
-        return self.trend.isPeriodActive()

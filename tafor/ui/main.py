@@ -846,7 +846,7 @@ class MainWindow(QMainWindow, Ui_main.Ui_MainWindow):
         self.tipsLayout.addSpacerItem(
             QSpacerItem(10, 10, QSizePolicy.Expanding, QSizePolicy.Minimum))
 
-        self.recentBoard = RecentBoard(self, conf=self.conf)
+        self.recentBoard = RecentBoard(self)
         self.scrollLayout.insertWidget(1, self.recentBoard)
         self.scrollLayout.setAlignment(Qt.AlignTop)
 

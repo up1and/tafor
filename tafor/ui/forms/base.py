@@ -1,23 +1,8 @@
 from PyQt5.QtCore import QSignalBlocker
-from PyQt5.QtGui import QValidator
 from PyQt5.QtWidgets import QCheckBox, QComboBox, QLineEdit, QTextEdit
 
 from tafor.ui.fonts import fixedFont
 from tafor.ui.styles import invalidTextStyle, validTextStyle
-
-
-def isAcceptable(widget, text):
-    """Return True when ``text`` satisfies ``widget``'s validator (or no validator exists)."""
-    if isinstance(widget, QComboBox):
-        validator = widget.validator() or (widget.lineEdit().validator() if widget.isEditable() else None)
-    else:
-        validator = widget.validator()
-
-    if validator is None:
-        return True
-
-    text = '' if text is None else str(text)
-    return validator.validate(text, 0)[0] == QValidator.Acceptable
 
 
 def setLineText(line, text):

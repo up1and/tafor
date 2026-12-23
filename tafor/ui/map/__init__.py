@@ -10,7 +10,6 @@ from tafor.ui.map.graphic import (
 from tafor.ui.map.items import (
     BackgroundImage,
     Coastline,
-    Country,
     Fir,
     OutlinedLabel,
     Polygon,

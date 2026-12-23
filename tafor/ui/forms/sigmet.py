@@ -928,6 +928,9 @@ class SigmetCancel(BaseSigmet, Ui_sigmet_cancel.Ui_Editor):
     def __init__(self, pipeline, conf=None):
         super().__init__(pipeline, conf=conf)
         self.setupUi(self)
+        # Held because bindings() hands out this generated line edit: the
+        # textEdited lambda captures it, and with no other owner the wrapper
+        # and its connection are collected together.
         self.cancelSequenceLine = self.cancelSequence.lineEdit()
         self.initialize()
         self.pipeline.sync(patch=self.defaults, source='init', derive=True)

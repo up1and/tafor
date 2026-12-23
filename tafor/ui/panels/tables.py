@@ -5,7 +5,7 @@ from PyQt5.QtGui import QIcon, QRegExpValidator, QColor, QPixmap
 from PyQt5.QtCore import (QCoreApplication, QStandardPaths, QRegExp, QDate, QEvent, Qt, QPoint, QRect,
                           QAbstractTableModel, QModelIndex, QTimer, pyqtSignal)
 from PyQt5.QtWidgets import (QDialog, QFileDialog, QWidget, QDialogButtonBox, QHeaderView, QLabel, QCalendarWidget,
-    QVBoxLayout, QFormLayout, QLabel, QDateEdit, QHBoxLayout, QLayout, QApplication,
+    QVBoxLayout, QFormLayout, QDateEdit, QHBoxLayout, QLayout, QApplication,
     QStyle, QStyledItemDelegate, QStyleOptionViewItem)
 
 from tafor.core.models import Metar, Sigmet, Taf

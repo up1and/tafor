@@ -7,8 +7,6 @@ nowhere else. OutlinedLabel used to sit beside them; it is a drawing label,
 so it moved to tafor/ui/map/items.py with the canvas that uses it.
 """
 
-import logging
-
 from PyQt5.QtCore import QCoreApplication, QTimer
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import QHBoxLayout, QLabel, QWidget, QMessageBox
@@ -17,8 +15,6 @@ from tafor.core.utils.common import iconPath
 from tafor.core.utils.time import utcnow
 from tafor.ui.fonts import fixedFont
 from tafor.ui.styles import mutedStyle
-
-logger = logging.getLogger('tafor.frame')
 
 
 class RemindMessageBox(QMessageBox):

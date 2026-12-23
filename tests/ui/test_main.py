@@ -215,7 +215,7 @@ def repositories(database):
 
 @pytest.fixture
 def board(qtbot, conf):
-    board = RecentBoard(None, conf=conf, expiryMinutes=10)
+    board = RecentBoard(None, expiryMinutes=10)
     qtbot.addWidget(board)
     return board
 
